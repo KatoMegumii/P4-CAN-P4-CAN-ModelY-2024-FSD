@@ -1,192 +1,52 @@
-# P4-CAN Universal v3.35.3 · AMEN Build
+# P4-CAN · 2024 Model Y HW4.0 FSD 专属固件
 
-**English** | [中文说明](#p4-can-universal-v3353--amen-定制版)
+基于 ESP32-P4 + C6/C5（三路 SN65HVD230 CAN 收发器）的 **2024 款 Tesla Model Y（老款车身 / 实体转向拨杆 / HW4.0 / 已购 FSD）** 专属精简定制固件。
 
-A customized fork of **P4-CAN Universal v3.35.3** by [@06066060606060](https://github.com/06066060606060), running on an **ESP32-P4 + C6 / C5** board with **3 × SN65HVD230** CAN transceivers, for Tesla Model 3 / Model Y (legacy and Juniper / Highland) and Model Y L.
+> 完整代码架构、CAN 总线仲裁矩阵、Web API 与二次开发规范请参阅 **[AI_DEV_GUIDE.md](AI_DEV_GUIDE.md)**。
 
-The dashboard is a bilingual single-page web app embedded in the firmware (`dashboard_source.html`, gzip-compressed into flash) with live English / 中文 switching. Connect your phone to the board's Wi-Fi access point to open it.
+## 定制定位
 
-- Main upstream: [06066060606060/P4can-universal-unlock](https://github.com/06066060606060/P4can-universal-unlock) (GPL-3.0)
-- Releases: see [Releases](https://github.com/AmenYang/P4-CAN-Universal-v3.35.3/releases) — `-OTA.bin` for the web updater, `-FULL-16M.bin` / `-FULL-32M.bin` for USB/esptool (both written at `0x0`)
-- Offline UI preview: open [dashboard_demo.html](dashboard_demo.html) directly in a browser (uses mocked telemetry, no vehicle or hardware required)
+- **单车型锁定**：移除 Model Y L、Model Y Juniper、Model 3 Highland/Legacy、无拨杆及双线拓扑代码，开机直连三路 CAN（`BODY` / `CHASSIS` / `PARTY`，500 kbit/s），无车型向导。
+- **已购 FSD 精简**：彻底删除 EAP 破解、TLSSC 免重启/红绿灯注入、ULC/ALC 变道破解、NOA 自动转向灯、连续 AP、FSD 可视化强开及国家/地图伪装等高风险欺骗功能。
+- **保留核心功能**：
+  - **FSD 辅助驾驶**：防提醒（Nag Killer Mode H / TSL9）、车内摄像头监控屏蔽（DMS Disable）、视觉限速屏蔽、ISA 限速提醒抑制、AP 加速与回收、智能召唤状态与距离解锁、本次行程踏板响应。
+  - **车身与舒适扩展**：电池手动预热与热管理遥测、实体拨杆灯光引擎（远光/雾灯/转向辅助/爆闪）、副驾座椅记忆、SmartShift 自动换挡、底盘扩展（越野/漂移/狂暴/滚轮换挡）、服务模式、S3XY 蓝牙物理按键、首页车体/门盖/BMS 实时状态。
+  - **Wi-Fi 远程抓包与在线 Diff**：2 MB PSRAM 环形抓包（131,072 帧、最多 16 ID 过滤）、2048 槽实时 CAN ID 字节变化 Diff 表、`/api/debug/summary` 状态聚合及零依赖 PC CLI `tools/p4_wifi_probe.py`。
 
-## Release Channels · 发布通道
+## 快速使用
 
-| Channel | Branch | Version | Release 标记 |
-| --- | --- | --- | --- |
-| **Stable 正式版** | `main` | `v3.35.3-stable.N` | Latest |
-| **Beta 测试版** | `amen` | `v3.35.3-amen.N` | Pre-release |
+### 1. 离线预览界面
+直接在浏览器打开 [dashboard_demo.html](dashboard_demo.html) 即可预览前端面板效果。
 
-- 正式版按 flash 容量出两套全片包（`-FULL-16M` / `-FULL-32M`），网页 OTA 包一份通用：分区布局两块板完全一致，OTA 只写 app 分区，与 flash 容量无关。
-- `16M` 包的 bootloader 头声明 16 MB、分区表边界 `0x1000000`，16 MB 板刚好放下，32 MB 板也能刷（只按 16 MB 用）；`32M` 包声明 32 MB，用于保留 32 MB 芯片的完整识别。
-- 同一条发布同时支持 **ESP32-P4 + ESP32-C6** 与 **ESP32-P4 + ESP32-C5**：主机侧 esp_hosted 对两种从机没有功能差异（`sdio_reg.h` 中 C6/C5/C61 共用同一组 SDIO 中断号；C5 专属的只有从机 OTA 的芯片 ID，本固件不走到那一步）。前提是从机模组已烧入与主机协议版本匹配的 esp_hosted 从机固件，SDIO 走 `18/19/14–17/54` 布局。
+### 2. 编译与前端构建
+- 前端源码位于 `dashboard_source.html`（修改后需重新生成头文件与预览页）：
+  ```powershell
+  python tools/build_dashboard.py   # -> index_html.h (gzip)
+  python tools/build_demo.py        # -> dashboard_demo.html
+  ```
+- ESP32-P4 编译 FQBN（Arduino-ESP32 `3.3.12` / `3.3.13`）：
+  ```text
+  esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=32M,PartitionScheme=app5M_fat24M_32MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio
+  ```
 
-## Recent Highlights (`v3.35.3-amen.14`)
+### 3. Wi-Fi 远程调试与 CAN 抓包
+板子可通过自带 AP（`192.168.4.1`）或「设置 → Wi-Fi 中继」连入热点/局域网，直接在电脑运行：
+```powershell
+python tools/p4_wifi_probe.py --host 192.168.4.1 status
+python tools/p4_wifi_probe.py --host 192.168.4.1 diff --bus BODY
+python tools/p4_wifi_probe.py --host 192.168.4.1 capture --bus CHASSIS --ids 0x3FD,0x399 --duration 15 --out chassis.csv
+python tools/p4_wifi_probe.py --host 192.168.4.1 stream --bus CHASSIS --ids 0x3FD
+python tools/p4_wifi_probe.py --host 192.168.4.1 dump-all --out ./diag_dump
+```
 
-- **Wi-Fi AP & Cellular Coexistence**: In pure AP mode (or when Wi-Fi uplink relay is disconnected), the AP DHCP server omits default gateway and DNS options so phones keep 4G/5G cellular internet while accessing `192.168.4.1`; gateway and upstream DNS are offered only when NAPT uplink is active.
-- **UI & Diagnostics**: Keep native English bus names (`BODY` / `CHASSIS` / `PARTY`); remove unsupported TPMS UI/endpoints; add `resetReason` hardware reset reason to `/api/system/stats`; include CAN GPIO auto-scan crosstalk pull-up and full-match validation.
-- **Driver Assist & Lighting Safety**: `0x370` torque safety backoff on `0x399` takeover; frame-following lighting injection (`lighting/`) with manual front-fog toggle, front-fog follow strobe, and continuous rear-fog strobe gesture; dedicated task-notify preemption for TLSSC no-reboot.
+## 默认接线
 
-## Upstream Projects & Acknowledgements
-
-Roughly 95% of this firmware is other people's work. **All CAN protocol decoding, vehicle profiles, the injection framework, S3XY BLE, battery preheating, and the dashboard skeleton come from upstream.**
-
-| Project | Author | Used for | License |
-| --- | --- | --- | --- |
-| [P4can-universal-unlock](https://github.com/06066060606060/P4can-universal-unlock) `v3.35.3` | [@06066060606060](https://github.com/06066060606060) | **Main upstream**: 3-bus CAN framework, vehicle profiles, R79/0x3FD injection, TLSSC, AP features, lighting module, dashboard skeleton | GPL-3.0 |
-| [P4Can-automatic-shifting](https://github.com/kl79613/P4Can-automatic-shifting) `f3a16437` | [@kl79613](https://github.com/kl79613) | SmartShift automatic gear selection (`automatic_shift/`) | See upstream repo |
-| [P4can-universal-noreboot-plus](https://github.com/VictorHall6055/P4can-universal-noreboot-plus) | [@VictorHall6055](https://github.com/VictorHall6055) | Task-notify preemption architecture for TLSSC no-reboot and wireless/C5/C6 runtime optimizations | See upstream repo |
-| [espressif/esp-idf](https://github.com/espressif/esp-idf) `v5.5.5` → `9fd7cb7` | Espressif | ECC fix in `third_party/tinycrypt/` ([issue #19002](https://github.com/espressif/esp-idf/issues/19002)) | Apache-2.0 |
-| [Arduino-ESP32](https://github.com/espressif/arduino-esp32) `3.3.12` | Espressif | Toolchain and `esp32p4` board package | LGPL-2.1 / Apache-2.0 |
-
-If you find this useful, please star / support the upstream projects first:
-- Upstream sponsorship: <https://tesla-mods.fkey.id/> · [PayPal](https://www.paypal.com/donate/?hosted_button_id=Q2YMMMJYTAPJE) · [Buy Me a Coffee](https://www.buymeacoffee.com/xbmod)
-- Upstream Discord: <https://discord.gg/euPbYG8Npc>
-
-## Changes vs Upstream
-
-- **Top-down Vehicle Home Card & BMS Telemetry**: `#carHero` uses top-down real vehicle renders supporting multiple models (`Model Y L` / `Y Juniper` / `Y Legacy` / `3 Highland` / `3 Legacy`) and multiple wheel/tire setups, with live closure (`0x102` / `0x103` / `0x2E1` / `0x25D`), exterior light (`0x3F5`), steering angle (`0x129`), and mirror-fold readouts, plus HV BMS telemetry (`0x292` / `0x33A`) and symmetrical `CAN` / `R79` status cards.
-- **Lighting Bus Safety (`lighting/`)**: Uses a frame-following token window (`LIGHTING_FOLLOW_WINDOW_MS = 40u`) with `0x273` echo filtering and 3-failure fault fuse back to `IDLE`, avoiding bus contention and head-unit reboots.
-- **Bilingual Settings UI**: Grouped list layout with appearance (`FOLLOW PHONE` / `LIGHT` / `DARK`), refresh rate (`250` / `500` / `1000 ms`), and instant EN/ZH switching.
-
-## Hardware & Default Wiring
-
-| Physical bus | Controller | Default TX | Default RX |
-| --- | --- | --- | --- |
+| 总线 | 控制器 | 默认 TX | 默认 RX |
+| :--- | :--- | :--- | :--- |
 | CAN 1 `BODY` | TWAI 0 | GPIO4 | GPIO5 |
 | CAN 2 `CHASSIS` | TWAI 1 | GPIO26 | GPIO27 |
 | CAN 3 `PARTY` | TWAI 2 | GPIO2 | GPIO3 |
 
-- Board: ESP32-P4 + C6 (32 MB flash), three SN65HVD230 CAN transceivers.
-- GPIO pins can be edited or auto-scanned on the "CAN GPIO" page (reboot required; factory reset restores defaults).
+## 致谢与协议
 
-## Build
-
-Arduino-ESP32 `3.3.12`, FQBN:
-
-```text
-esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=32M,PartitionScheme=app5M_fat24M_32MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio
-```
-
-```bash
-python tools/build_dashboard.py     # dashboard_source.html -> index_html.h (gzip)
-python tools/build_demo.py          # dashboard_source.html -> dashboard_demo.html
-arduino-cli compile --fqbn "esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=32M,PartitionScheme=app5M_fat24M_32MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio" --output-dir build_out .
-```
-
-Current `v3.35.3-amen.14` output: Sketch `1,919,198 B` (40%), OTA binary `1,919,904 B`.
-
-## Flash
-
-- **OTA (recommended)** — connect to the board AP (`192.168.4.1`) and upload `P4-CAN-Universal-v3.35.3-OTA.bin` via the Web UI or:
-
-```bash
-curl -H "Expect:" -F "firmware=@P4-CAN-Universal-v3.35.3-OTA.bin" http://192.168.4.1/update
-```
-
-- **USB / esptool** — write the 32 MB full image at `0x0`:
-
-```bash
-esptool.py --chip esp32p4 -p COM5 write_flash 0x0 P4-CAN-Universal-v3.35.3-FULL-32M.bin
-```
-
-> The board is powered from the vehicle and shuts down when the car sleeps; wake the vehicle before OTA.
-
-## Disclaimer & License
-
-Experimental personal-vehicle tool that modifies CAN frames on vehicle buses. Use at your own risk; validate on a bench before road use. Maintained by AMEN and not affiliated with upstream authors. Licensed under **GNU GPL v3 or later** (`LICENSE`).
-
----
-
-# P4-CAN Universal v3.35.3 · AMEN 定制版
-
-基于**上游 P4-CAN Universal v3.35.3** 的定制分支，运行在 **ESP32-P4 + C6 + 3 × SN65HVD230** 三路 CAN 一体板上，服务于 Tesla Model 3 / Model Y（老款与焕新版）及 Model Y L。
-
-面板是内嵌在固件里的单页双语 Web 应用（`dashboard_source.html` 经 gzip 后写入 flash），支持中文 / English 实时切换，手机连上板子热点即可打开。
-
-- 上游主项目：[06066060606060/P4can-universal-unlock](https://github.com/06066060606060/P4can-universal-unlock)（GPL-3.0）
-- 最新发布（`v3.35.3-amen.14`）：`P4-CAN-Universal-v3.35.3-OTA.bin` 用于 OTA；`P4-CAN-Universal-v3.35.3-FULL-32M.bin`（32 MB 整片镜像，从 `0x0` 写入）用于 USB 线刷
-- 本地离线预览：仓库根目录提供 [dashboard_demo.html](dashboard_demo.html)，下载后可直接用浏览器双击打开预览最新版界面（内置模拟数据，无需连接硬件）
-
-## 最近更新（截至 `v3.35.3-amen.14`）
-
-- **Wi-Fi 热点与蜂窝网络共存**：纯 AP 热点（未连接上游 Wi-Fi 中继时）不再下发默认网关与 DNS，手机连上板子热点查看看板时可继续正常使用 4G/5G 蜂窝网络上网；仅当上游中继连通并启用 NAPT 后恢复下发网关与上游 DNS。
-- **界面与诊断优化**：前端 `BODY` / `CHASSIS` / `PARTY` 总线名称保持原始英文显示；移除未适配的 TPMS 模块与首页胎压显示；`/api/system/stats` 新增 `resetReason` 硬件复位原因字段；包含 CAN GPIO 自动扫描抗串扰上拉与全匹配校验。
-- **驾驶辅助与灯光安全**：`0x399` 接管时 `0x370` 扭矩注入安全退避；跟帧限流灯光逻辑（`lighting/`），新增前雾灯手动开关、前雾灯跟随爆闪与后雾灯手势持续爆闪；TLSSC 免重启独立高优任务抢占。
-
-## 上游项目与致谢
-
-这个固件 95% 的工作来自上游与开源社区。本分支仅在此基础上做了定制与修复，**核心 CAN 协议解析、车辆档案、注入框架、S3XY BLE、电池预热及面板骨架均来自上游**。
-
-| 项目 | 作者 | 用途 | 许可 |
-| --- | --- | --- | --- |
-| [P4can-universal-unlock](https://github.com/06066060606060/P4can-universal-unlock) `v3.35.3` | [@06066060606060](https://github.com/06066060606060) | **主上游**：三路 CAN 框架、车辆档案、R79/0x3FD 注入、TLSSC、AP 相关功能、灯光模块、Web 面板骨架 | GPL-3.0 |
-| [P4Can-automatic-shifting](https://github.com/kl79613/P4Can-automatic-shifting) `f3a16437` | [@kl79613](https://github.com/kl79613) | SmartShift 自动换挡（`automatic_shift/`） | 见上游仓库 |
-| [P4can-universal-noreboot-plus](https://github.com/VictorHall6055/P4can-universal-noreboot-plus) | [@VictorHall6055](https://github.com/VictorHall6055) | 独立任务通知即时抢占的 TLSSC 免重启思路、无线与 C5/C6 运行时优化参考 | 见上游仓库 |
-| [espressif/esp-idf](https://github.com/espressif/esp-idf) `v5.5.5` → `9fd7cb7` | Espressif | `third_party/tinycrypt/` 的 ECC 修复（对应 [issue #19002](https://github.com/espressif/esp-idf/issues/19002)） | Apache-2.0 |
-| [Arduino-ESP32](https://github.com/espressif/arduino-esp32) `3.3.12` | Espressif | 编译工具链与 `esp32p4` board 定义 | LGPL-2.1 / Apache-2.0 |
-
-如果这个项目对你有帮助，请优先给上游项目点 star / 支持：
-- 上游赞助页：<https://tesla-mods.fkey.id/> ・ [PayPal](https://www.paypal.com/donate/?hosted_button_id=Q2YMMMJYTAPJE) ・ [Buy Me a Coffee](https://www.buymeacoffee.com/xbmod)
-- 上游 Discord：<https://discord.gg/euPbYG8Npc>
-
-## 与上游的主要差异
-
-**首页实车状态与 BMS 遥测**
-
-- 首页车辆卡片 `#carHero` 采用实拍俯视角度车图，支持多车型（Model Y L / Y Juniper / Y 老款 / Model 3 焕新版 / Model 3 老款）与多轮毂/轮胎规格设定；实时联动门盖开合（`0x102` / `0x103` / `0x2E1` / `0x25D`）、外灯（`0x3F5`）、方向盘转角（`0x129`）与后视镜折叠，集成高压 BMS 遥测（`0x292` / `0x33A` 等），底部配备单行平铺状态胶囊与两栏对称 `CAN` / `R79` 状态。
-
-**灯光总线安全修复（`lighting/`）**
-
-- 采用跟帧令牌窗口（`LIGHTING_FOLLOW_WINDOW_MS = 40u`），结合 `0x273` 回显过滤与连续发送失败 ≥ 3 次自动熔断回 `IDLE`，避免抢总线引发 BIT 错误导致车机重启。
-
-**双语设置界面**
-
-- 设置页采用分组列表风格，支持外观（跟随系统 / 浅色 / 深色）、刷新间隔（250 / 500 / 1000 ms）以及中文 / English 实时切换。
-
-## 硬件与默认接线
-
-| 物理总线 | 控制器 | 默认 TX | 默认 RX |
-| --- | --- | --- | --- |
-| CAN 1 `BODY` | TWAI 0 | GPIO4 | GPIO5 |
-| CAN 2 `CHASSIS` | TWAI 1 | GPIO26 | GPIO27 |
-| CAN 3 `PARTY` | TWAI 2 | GPIO2 | GPIO3 |
-
-- 板子：ESP32-P4 + C6（32 MB flash），三路 SN65HVD230。
-- GPIO 引脚可在面板「CAN GPIO」页修改或自动扫描，保存后重启生效；恢复出厂设置会清除自定义引脚映射。
-
-## 编译
-
-使用 Arduino-ESP32 3.3.12，本仓库 FQBN：
-
-```text
-esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=32M,PartitionScheme=app5M_fat24M_32MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio
-```
-
-```bash
-python tools/build_dashboard.py     # dashboard_source.html -> index_html.h (gzip)
-python tools/build_demo.py          # dashboard_source.html -> dashboard_demo.html
-arduino-cli compile --fqbn "esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=32M,PartitionScheme=app5M_fat24M_32MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio" --output-dir build_out .
-```
-
-当前版本（`v3.35.3-amen.14`）编译输出：Sketch 1,919,198 B（40%），OTA 应用镜像 1,919,904 B。
-
-## 刷写
-
-**OTA（推荐）**：连上设备热点（`192.168.4.1`）后可在网页端上传 `P4-CAN-Universal-v3.35.3-OTA.bin`，或使用命令行：
-
-```bash
-curl -H "Expect:" -F "firmware=@P4-CAN-Universal-v3.35.3-OTA.bin" http://192.168.4.1/update
-```
-
-**USB / esptool**：整片镜像从 `0x0` 写入：
-
-```bash
-esptool.py --chip esp32p4 -p COM5 write_flash 0x0 P4-CAN-Universal-v3.35.3-FULL-32M.bin
-```
-
-> 板子随车休眠断电。车休眠时 OTA 会失败，请在唤醒状态下推送。
-
-## 免责声明与许可
-
-本项目为个人车辆上的本地实验性工具，改动车辆总线上的普通 CAN 帧，**使用后果自负**；请先在隔离总线的台架环境验证。本分支由 AMEN 维护，与上游作者无隶属关系。基于 **GNU GPL v3 or later**（`LICENSE`）开源，分发衍生作品请保留同一许可与上游溯源记录。
+本仓库基于 [P4can-universal-unlock](https://github.com/06066060606060/P4can-universal-unlock) 与 AMEN 定制版二次裁剪定制，遵循 **GNU GPL v3 or later**（见 [LICENSE](LICENSE)）。仅供个人学习与实车研究使用，风险自负。
