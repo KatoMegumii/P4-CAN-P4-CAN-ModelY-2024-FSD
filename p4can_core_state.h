@@ -86,33 +86,6 @@ static inline RoadContext238Pure decodeRoadContext238Pure(const uint8_t *data, u
   return r;
 }
 
-struct TlsscHighwayHysteresisPure {
-  uint8_t positiveCount;
-  uint8_t negativeCount;
-  bool confirmed;
-};
-
-static inline bool tlsscHighwayUpdatePure(TlsscHighwayHysteresisPure &state,
-                                          bool trustedMapContext,
-                                          bool controlledAccess) {
-  if (!trustedMapContext) {
-    state.positiveCount = 0;
-    state.negativeCount = 0;
-    state.confirmed = false;
-    return false;
-  }
-
-  if (controlledAccess) {
-    state.negativeCount = 0;
-    if (state.positiveCount < 2) state.positiveCount++;
-    if (state.positiveCount >= 2) state.confirmed = true;
-  } else {
-    state.positiveCount = 0;
-    if (state.negativeCount < 2) state.negativeCount++;
-    if (state.negativeCount >= 2) state.confirmed = false;
-  }
-  return state.confirmed;
-}
 // END HOST-TESTABLE LOGIC
 
 static unsigned long bootTime = 0;
@@ -138,9 +111,6 @@ static volatile bool dasAutoLaneChangeStateValid = false;
 // v3.3 top-level feature switches loaded before CAN/BLE runtime starts.
 static volatile bool labMenuEnabled = false;
 static volatile bool s3xyFeatureEnabled = false;
-static volatile bool doorOpenCancelEnabled = false;
-static volatile bool bannedCar = false;
-static volatile bool tlsscRestoreEnabled = false;
 static portMUX_TYPE driverMonitoringControlMux = portMUX_INITIALIZER_UNLOCKED;
 static volatile bool driverMonitoringDisableEnabled = false;
 static volatile uint8_t driverMonitoringDelaySec = 0;

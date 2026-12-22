@@ -26,34 +26,15 @@ static inline SummonRoutePure summonRoutePure(uint8_t profileId, uint8_t topolog
   SummonRoutePure r = {};
   if (!vehicleProfileTopologyValid(profileId, topology)) return r;
 
-  if (profileId == VEHICLE_MODEL_YL && topology == VEHICLE_TOPOLOGY_TRIPLE_YL) {
-    r.valid = true;
-    r.gearBusMask = SUMMON_BUS_A;
-    r.dasBusMask = SUMMON_BUS_A;
-    r.sprBusMask = SUMMON_BUS_B;
-    r.transportBusMask = SUMMON_BUS_B;
-    // V2.6 compatibility transport: only the bus carrying stock 0x3FD must
-    // be fresh when R79 is emitted. Party remains the source of gear/AP state.
-    r.requiredTxFreshMask = SUMMON_BUS_B;
-    // The YL 0x186 samples captured so far do not validate the generic
-    // data[2] gear mapping. Keep 0x118 authoritative until separately proven.
-    r.allow186Fallback = false;
-    return r;
-  }
-
-  if (profileId != VEHICLE_MODEL_YL &&
-      (topology == VEHICLE_TOPOLOGY_TRIPLE_STANDARD ||
-       topology == VEHICLE_TOPOLOGY_RETIRED_PARTY_CHASSIS)) {
-    r.valid = true;
-    r.gearBusMask = SUMMON_BUS_B;
-    r.dasBusMask = SUMMON_BUS_B;
-    r.sprBusMask = SUMMON_BUS_B;
-    r.transportBusMask = SUMMON_BUS_B;
-    // Standard 3/Y Summon is self-contained on Chassis CAN. Body/Party CAN A
-    // must not block remote-Summon R79 transport while it is still asleep.
-    r.requiredTxFreshMask = SUMMON_BUS_B;
-    r.allow186Fallback = true;
-  }
+  r.valid = true;
+  r.gearBusMask = SUMMON_BUS_B;
+  r.dasBusMask = SUMMON_BUS_B;
+  r.sprBusMask = SUMMON_BUS_B;
+  r.transportBusMask = SUMMON_BUS_B;
+  // Standard 2024 Model Y Summon is self-contained on Chassis CAN. Body CAN A
+  // must not block remote-Summon R79 transport while it is still asleep.
+  r.requiredTxFreshMask = SUMMON_BUS_B;
+  r.allow186Fallback = true;
   return r;
 }
 

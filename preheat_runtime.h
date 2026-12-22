@@ -1083,7 +1083,7 @@ static inline void preheatRuntimeTransmit(uint32_t now, bool isReply = false) {
   prevTxMs = preheatLastTxMs;
   portEXIT_CRITICAL(&preheatMux);
 
-  if (activeProfileVehicleBusOnCanA()) {
+  {
     struct CanFrame txf = {};
     txf.bus = P4_BODY;
     txf.can_id = txId;
@@ -1102,33 +1102,6 @@ static inline void preheatRuntimeTransmit(uint32_t now, bool isReply = false) {
       preheatLastTxValid = true;
       portEXIT_CRITICAL(&preheatMux);
     }
-  } else if (activeProfileVehicleBusOnCanB()) {
-    // YL BODY shares logical CAN B with R79. Respect its existing reserved
-    // queue admission before a lower-priority preheat enqueue.
-    if (!twaiNonSummonAdmissionOpen()) return;
-    twai_message_t txb = {};
-    txb.identifier = txId;
-    txb.data_length_code = PREHEAT_DLC;
-    memcpy(txb.data, payload, PREHEAT_DLC);
-    const esp_err_t err =
-        canTxTwaiTransmitWithMaskTaggedGuarded(&txb, txEpoch, CAN_TX_FRESH_VH,
-            CAN_TX_TRACE_SOURCE_DEFAULT, &preheatTxGeneration, generation);
-    txOk = err == ESP_OK;
-    // The TWAI path reports an esp_err_t rather than an NativeATxResultReason, so
-    // only success and a generic send failure can be distinguished here.
-    reason = txOk ? (uint8_t)NATIVE_A_TX_OK : (uint8_t)NATIVE_A_TX_SEND_ERROR;
-    if (txOk) {
-      portENTER_CRITICAL(&preheatMux);
-      memcpy(preheatLastTxRaw, txb.data, sizeof(preheatLastTxRaw));
-      preheatLastTxMs = now;
-      preheatLastTxValid = true;
-      portEXIT_CRITICAL(&preheatMux);
-    }
-  } else {
-    // The profile has no Vehicle/Body channel on either bus. The eligibility gate
-    // reports that as UNSUPPORTED_PROFILE long before this point, so there is
-    // nothing to account for here.
-    return;
   }
 
   const uint32_t latUs = (uint32_t)(micros() - t0);

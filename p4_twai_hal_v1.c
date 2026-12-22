@@ -8,6 +8,12 @@
 #include "sdkconfig.h"
 #include "esp_compiler.h"
 #include "hal/twai_hal.h"
+#ifndef TWAI_HAL_EVENT_TX_BUFF_FREE
+#define TWAI_HAL_EVENT_TX_BUFF_FREE TWAI_HAL_EVENT_TX0_DONE
+#endif
+#ifndef TWAI_HAL_EVENT_TX_SUCCESS
+#define TWAI_HAL_EVENT_TX_SUCCESS TWAI_HAL_EVENT_TX0_SUCCESS
+#endif
 #include "hal/twai_ll.h"
 #include "soc/soc_caps.h"
 #include "p4_twai_diag.h"

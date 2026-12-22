@@ -196,10 +196,8 @@ static inline gearshift::Decision gearShiftDecisionSnapshot(
   liveCfg.drConfirmDeg=cfg.driveReverseConfirmDeg; liveCfg.obstacleDeg=cfg.obstacleConfirmDeg;
   liveCfg.obstacleThresholdCm=cfg.obstacleThresholdCm;
   liveCfg.parkSideThresholdCm=cfg.parkSideThresholdCm; liveCfg.parkRearDeltaCm=cfg.parkRearDeltaCm;
-  const bool juniperProfile=activeVehicleProfile==VEHICLE_MODEL_Y_JUNIPER;
-  const bool vehiclePairOnly=gearShiftVehiclePairOnly(juniperProfile,cfg.protocol);
-  liveCfg.parkSteeringCalibrated=gearShiftParkSteeringCalibrated(
-      juniperProfile,activeVehicleProfile==VEHICLE_MODEL_Y_LEGACY,cfg.protocol);
+  const bool vehiclePairOnly=gearShiftVehiclePairOnly(false,cfg.protocol);
+  liveCfg.parkSteeringCalibrated=gearShiftParkSteeringCalibrated(false,true,cfg.protocol);
   liveCfg.parkSteeringLeftIsNegative=true;
   gearhint::HintResult pair;
   if(cfg.protocol!=gearshift::Protocol::V12)
@@ -260,8 +258,7 @@ static inline void gearShiftServiceTick() {
   cfg = gearShiftConfig;
   // Juniper hardware must use the V13/V14 0x678 encoder; AUTO must not fall
   // back to V12 merely because a 0x229 template happened to be observed first.
-  cfg.protocol = gearShiftEffectiveProtocol(
-      activeVehicleProfile == VEHICLE_MODEL_Y_JUNIPER, cfg.protocol);
+  cfg.protocol = gearShiftEffectiveProtocol(false, cfg.protocol);
   templates = gearShiftTemplateObserver;
   profileAvailable = gearShiftProfileAvailable(cfg);
   gearhintv12live::PrearmResult prearm;
@@ -331,8 +328,7 @@ static inline void gearShiftServiceTick() {
   // D/R radar steering confirmation is brake-first. A ready radar candidate
   // on the edge locks radar priority; relative wheel motion then executes.
   bool radarPriority=false;
-  const bool juniperVehiclePair=gearShiftVehiclePairOnly(
-      activeVehicleProfile==VEHICLE_MODEL_Y_JUNIPER,cfg.protocol);
+  const bool juniperVehiclePair=gearShiftVehiclePairOnly(false,cfg.protocol);
   if(cfg.requireSteering&&!juniperVehiclePair&&liveInputs.gear!=1&&!prearm.speedCut&&profileAvailable) {
     gearhintv12live::Config liveCfg;
     liveCfg.requireSeatbelt=cfg.requireSeatbelt; liveCfg.requireSteering=cfg.requireSteering;
@@ -367,8 +363,7 @@ static inline void gearShiftServiceTick() {
       liveCfg.requireSeatbelt=cfg.requireSeatbelt; liveCfg.requireSteering=cfg.requireSteering;
       liveCfg.steeringFallback=cfg.steeringFallback; liveCfg.parkSteeringFallback=cfg.parkSteeringFallback;
       liveCfg.parkSteeringCalibrated=gearShiftParkSteeringCalibrated(
-          activeVehicleProfile==VEHICLE_MODEL_Y_JUNIPER,
-          activeVehicleProfile==VEHICLE_MODEL_Y_LEGACY,cfg.protocol);
+          false, true, cfg.protocol);
       liveCfg.parkSteeringLeftIsNegative=true;
       liveCfg.creepMode=(cfg.stoppingMode==gearshift::StoppingMode::Creep);
       liveCfg.maxSpeedKph=cfg.maxSpeedKph; liveCfg.hardCutSpeedKph=cfg.hardCutSpeedKph;

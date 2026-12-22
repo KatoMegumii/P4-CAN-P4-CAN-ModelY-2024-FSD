@@ -5,7 +5,6 @@
 #include "feifan_service.h"
 #include "lighting/lighting_runtime.h"
 #include "feifan_super3can.h"
-#include "feifan_eap_norestart.h"
 
 // ═══════════════════════════════════════════════════════════════
 // 更多功能（More features）后端 —— /api/feifan/*
@@ -278,9 +277,6 @@ static void httpFeifanStatus() {
   // 动态刹车灯。独立页读 /api/lighting/stats，这里同时带一份，方便单请求诊断。
   j += ",\"lighting\":";
   j += lightingConfigJson();
-  // TLSSC 免重启：缓存 0x331 + 每次上电补发，省掉「每轮上电重启车机」这一步。
-  j += ",\"eapNr\":";
-  j += feifanEapNrConfigJson();
   // 无模块标志：未启用链路且从未读到过配置块 = 车上没装 TSL 模块。
   // 页面据此把 44 项标「需模块」并锁定，不再显示「正在连接模块」。
   j += ",\"moduleAbsent\":";
@@ -386,9 +382,7 @@ static void httpFeifanConfigPost() {
     }
     // 会话级项不写 NVS：写下去重启后会变成"上次的值"，但车其实已恢复默认。
     // 其余原生项镜像一份，权威值由 status.nativeConfig 覆盖。
-    const bool sessionOnly = (native == FF_NATIVE_PEDAL ||
-                              native == FF_NATIVE_SUMMON_ON ||
-                              native == FF_NATIVE_SUMMON_VAL);
+    const bool sessionOnly = (native == FF_NATIVE_PEDAL);
     if (!sessionOnly) feifanCfgWrite(id, value);
     if (!applied) {
       feifanWritesFail++;
@@ -413,74 +407,6 @@ static void httpFeifanConfigPost() {
     if (sessionOnly) j += ",\"sessionOnly\":true";
     j += '}';
     server.send(200, "application/json", j);
-    return;
-  }
-
-  // 【1c】TLSSC 免重启：更多功能里唯一一个必须跨上电保持的开关。
-  // 它自己不发任何「新功能」帧，只是在每次上电后把缓存的 0x331 补丁
-  // 提前铺到总线上，让车机启动时读到的就是 SELF_DRIVING，不用再重启车机。
-  // 真正动手的前提是「被封车辆」+「TLSSC 恢复」都开着；这里只负责存开关，
-  // 缺前提时如实回报 prereq=false，页面据此提示，不假装已经在工作。
-  if (id == "eapNr") {
-    const bool want = (value == "1" || value == "true" || value == "on");
-    const char *note = "applied";
-    if (!feifanEapNrSet(want, note)) {
-      feifanWritesFail++;
-      feifanNoteLast(id, "failed");
-      String e = "{\"ok\":false,\"pending\":true,\"error\":\"";
-      e += note;
-      e += "\"}";
-      server.send(502, "application/json", e);
-      return;
-    }
-    feifanCfgWrite(id, want ? "1" : "0");  // 只做页面副本，权威值是 NVS 布尔
-    feifanWritesOk++;
-    feifanNoteLast(id, "applied");
-    String je;
-    je.reserve(260);
-    je = "{\"ok\":true,\"id\":\"eapNr\",\"value\":\"";
-    je += want ? "1" : "0";
-    je += "\",\"effect\":\"applied\",\"pending\":false,\"persistent\":true"
-          ",\"note\":\"stored-nvs\",\"via\":\"p4-native\",\"prereq\":";
-    je += (bannedCar && tlsscRestoreEnabled) ? "true" : "false";
-    je += ",\"banned\":";
-    je += bannedCar ? "true" : "false";
-    je += ",\"restore\":";
-    je += tlsscRestoreEnabled ? "true" : "false";
-    je += '}';
-    server.send(200, "application/json", je);
-    return;
-  }
-
-  // 【1c-2】稀疏租约模式：只切节奏和窗口，不动开关本体与缓存帧。
-  // 120s 窗口 / 40 帧 / 200ms→2s→5s 递减；真帧（0x331 断档 >=2s）免费续租，
-  // 单周期再压 30 分钟总闸和 600 帧预算。默认开，关掉回到 180s/1800 帧/10Hz。
-  if (id == "eapLease") {
-    const bool want = (value == "1" || value == "true" || value == "on");
-    const char *note = "applied";
-    if (!feifanEapNrSetLease(want, note)) {
-      feifanWritesFail++;
-      feifanNoteLast(id, "failed");
-      String e = "{\"ok\":false,\"pending\":true,\"error\":\"";
-      e += note;
-      e += "\"}";
-      server.send(502, "application/json", e);
-      return;
-    }
-    feifanCfgWrite(id, want ? "1" : "0");
-    feifanWritesOk++;
-    feifanNoteLast(id, "applied");
-    String jl;
-    jl.reserve(200);
-    jl = "{\"ok\":true,\"id\":\"eapLease\",\"value\":\"";
-    jl += want ? "1" : "0";
-    jl += "\",\"effect\":\"applied\",\"pending\":false,\"persistent\":true"
-          ",\"note\":\"stored-nvs\",\"via\":\"p4-native\",\"windowMs\":";
-    jl += want ? "120000" : "180000";
-    jl += ",\"maxFrames\":";
-    jl += want ? "40" : "1800";
-    jl += '}';
-    server.send(200, "application/json", jl);
     return;
   }
 

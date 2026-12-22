@@ -905,8 +905,7 @@ static bool nagTsl9Body39BSelected() {
 }
 
 static bool nagTsl9Chassis399Selected() {
-  return !activeProfileIsYl() && activeCanBIsChassis() &&
-      activeProfileNagTsl9Supported() && !nagTsl9Body39BSelected();
+  return !nagTsl9Body39BSelected();
 }
 
 struct NagContext {
@@ -1719,20 +1718,16 @@ static Tsl9DasTransformResultPure nagTsl9TransformStock(
 }
 
 static bool nagProcessTsl9NativeA(const struct CanFrame& rxf) {
-  const bool yl399Route = activeProfileIsYl();
   const bool legacyBody39BRoute = nagTsl9Body39BSelected();
-  const bool handsOnRoute = activeProfileNagTsl9Supported() &&
-      (yl399Route || legacyBody39BRoute);
-  const bool isaRoute = yl399Route && activeProfileIsaSuppressionSupported();
-  if (!handsOnRoute && !isaRoute) return false;
-  const uint16_t expectedId = legacyBody39BRoute ? 0x39Bu : 0x399u;
+  if (!legacyBody39BRoute) return false;
+  const uint16_t expectedId = 0x39Bu;
   if ((rxf.can_id & 0xC0000000UL) != 0 ||
       (rxf.can_id & 0x7FFu) != expectedId || rxf.can_dlc < 8u) return false;
 
   const auto config = nagTsl9TransformConfigSnapshot();
   struct CanFrame out = rxf;
   const uint32_t nowMs = (uint32_t)millis();
-  const auto result = nagTsl9TransformStock(config, handsOnRoute, isaRoute,
+  const auto result = nagTsl9TransformStock(config, true, false,
       expectedId, out.data, out.can_dlc, nowMs);
   if (!result.modified) return false;
 
@@ -1799,25 +1794,8 @@ static void nagProcessNativeAFrame(const struct CanFrame& rxf) {
   const uint8_t dlc = rxf.can_dlc;
   if (dlc < 1) return;
 
-  if (activeProfileIsYl()) (void)nagProcessTsl9NativeA(rxf);
-
-  const bool ylProfile = activeProfileIsYl();
-  // Model Y L reads DAS/Summon status on CAN A / Party. Standard 3/Y
-  // receives the corresponding status from Chassis CAN B regardless of whether
-  // CAN A is configured as Body or Party, so only YL runs these handlers here.
-  if (ylProfile) {
-    switch (id) {
-      case 280: if (dlc >= 7) handle280(rxf.data); break;
-      case 390: if (dlc >= 8) handle390(rxf.data); break;
-      case 921:
-        if (dlc >= 6) handle921(rxf.data, dlc);
-        break;
-      default: break;
-    }
-  }
-
-  // Steering torque uses physical PARTY for every profile. Standard TSL9
-  // remains handled independently on CHASSIS (logical route B).
+  // Steering torque uses physical PARTY. TSL9 0x399/ISA runs on CHASSIS (CAN B),
+  // and optional Legacy 0x39B runs on BODY (CAN A).
   if (!activeProfileNagTorqueSupported()) return;
 
   uint16_t targetId, apStateId, steeringId;
@@ -1828,10 +1806,6 @@ static void nagProcessNativeAFrame(const struct CanFrame& rxf) {
   if (id != NAG_SPEED_ID && id != targetId && id != apStateId && id != steeringId) return;
 
   if (id == NAG_SPEED_ID) nagUpdateVehicleSpeed(rxf.data, dlc);
-  // YL's proven Party layout exposes the legacy 0x399 context used by these
-  // diagnostics. Standard Party+Chassis authorizes NAG from Chassis CAN B
-  // 0x399 instead; do not misparse a Party frame with the same numeric ID.
-  if (ylProfile && id == apStateId) nagUpdateApState(rxf.data, dlc);
   if (id == steeringId) nagUpdateSteering(rxf.data, dlc);
 
   uint8_t methodNow;

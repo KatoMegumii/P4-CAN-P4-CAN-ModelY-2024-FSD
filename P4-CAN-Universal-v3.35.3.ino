@@ -1,4 +1,4 @@
-// P4-CAN Universal v3.35.0 - Model 3/Y / Model YL firmware
+// P4-CAN Model Y 2024 HW4.0 FSD Custom Edition (based on v3.35.3)
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -55,7 +55,7 @@
 #include "p4_network.h"
 #include "p4_uplink.h"
 #include "summon_state_pure.h"
-#include "auto_blinker_pure.h"
+#include "stalk_tx_pure.h"
 #include "runtime_gate_pure.h"
 #include "can_task_diagnostics_pure.h"
 #include "can_research_capture_pure.h"
@@ -63,14 +63,9 @@
 #include "ap_display_hold_pure.h"
 #include "mode_h_pure.h"
 #include "pedal_map_session_pure.h"
-#include "ulc_compositor_pure.h"
-#include "feature_config_migration_pure.h"
 #include "can_busoff_persistence_pure.h"
-#include "auto_lane_change_enable_pure.h"
-#include "country_override_pure.h"
 #include "nvs_keep_ble_reset_pure.h"
 #include "tsl9_input_scheduler_pure.h"
-#include "driver_window_lab_pure.h"
 #include "preheat_pure.h"
 #include "driver_monitor_capture_pure.h"
 #include "r79_fixed_policy_pure.h"
@@ -79,12 +74,11 @@
 #include "fixed_point_pure.h"
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
-#include "feifan_battery.h"   // BMS 只读解析（首页电池卡数据源）
-#include "feifan_body_state.h" // 车身门盖/转向角/CAN胎压只读解析
+#include "feifan_battery.h"    // BMS 只读解析（首页电池卡数据源）
+#include "feifan_body_state.h" // 车身门盖/转向角只读解析
 
-#define FW_VERSION "v3.35.3-stable.1"
+#define FW_VERSION "v3.35.3-MY24-HW4-FSD"
 
-#include "continuous_ap_fsm_pure.h"
 #include "p4can_core_state.h"
 #include "p4can_forward.h"
 #include "can_usb_logger.h"
@@ -97,7 +91,6 @@
 #include "automatic_shift/gear_shift_runtime.h"
 #include "lighting/lighting_runtime.h"
 #include "seat_memory.h"
-#include "continuous_ap_runtime.h"
 #include "preheat_runtime.h"
 #include "web_api.h"
 #include "can_runtime.h"
@@ -114,12 +107,12 @@ void setup() {
     Serial.println("[P4-CAN WiFi] HOSTED_PINS_FAILED: WiFi/BLE initialization blocked");
   canUsbLoadMode();
   setCanTxAdministrativeHold(false);
-  delay(100); // Boot settle retained for behavior compatibility; CAN startup is not held here
+  delay(100);
 
   rtcBootCount++;
 #if P4CAN_SERIAL_DIAGNOSTICS
   esp_reset_reason_t reset_reason = esp_reset_reason();
-  Serial.printf("\n=== P4-CAN Unified BOOT ===\n");
+  Serial.printf("\n=== P4-CAN Model Y 2024 HW4.0 FSD BOOT ===\n");
   Serial.printf("Reset reason: %d (%s)\n", reset_reason, resetReasonName(reset_reason));
   Serial.printf("RTC boot count: %lu\n", (unsigned long)rtcBootCount);
   if (reset_reason == ESP_RST_BROWNOUT) {
@@ -128,14 +121,10 @@ void setup() {
   Serial.printf("IDF version: %s\n", esp_get_idf_version());
 #endif
 
-  // NVS init. Universal v3.x never auto-erases a configured profile because of an
-  // initialization error. An explicit first-Universal migration or Factory
-  // Reset is the only path that erases the full NVS partition.
   esp_err_t err = nvs_flash_init();
   if (err != ESP_OK) {
     vehicleProfileNvsError = true;
-    vehicleProfileSetupMode = true;
-    P4CAN_SERIAL_PRINTF("NVS: Init failed %d (%s) -> SAFE SETUP MODE, no CAN/BLE\n",
+    P4CAN_SERIAL_PRINTF("NVS: Init failed %d (%s) -> SAFE RECOVERY MODE, no CAN/BLE\n",
                   (int)err, esp_err_to_name(err));
   } else {
     bool keepBleResetGuardActive = false;
@@ -146,50 +135,17 @@ void setup() {
             keepBleResetGuardReadOk, keepBleResetGuardActive);
     if (keepBleBootAction == NVS_KEEP_BLE_GUARD_SAFE_ERROR_PURE) {
       vehicleProfileNvsError = true;
-      vehicleProfileSetupMode = true;
-      P4CAN_SERIAL_PRINTLN("BLE-preserving reset guard unreadable -> SAFE SETUP MODE");
+      P4CAN_SERIAL_PRINTLN("BLE-preserving reset guard unreadable -> SAFE RECOVERY MODE");
     } else if (keepBleBootAction == NVS_KEEP_BLE_GUARD_RECOVER_PURE) {
       if (!resetNvsKeepBleRecoverIfNeeded()) {
         vehicleProfileNvsError = true;
-        P4CAN_SERIAL_PRINTLN("BLE-preserving reset recovery failed -> SAFE SETUP MODE");
+        P4CAN_SERIAL_PRINTLN("BLE-preserving reset recovery failed -> SAFE RECOVERY MODE");
       } else {
         P4CAN_SERIAL_PRINTLN("BLE-preserving reset recovered after interrupted reset");
       }
-      vehicleProfileSetupMode = true;
-    } else {
-      CheckedPreferences profileProbe;
-      bool universalInitialized = false;
-      uint8_t storedProfile = VEHICLE_PROFILE_NONE;
-      const bool profileProbeOpened =
-          profileProbe.begin(VEHICLE_PROFILE_NAMESPACE, true);
-      if (profileProbeOpened) {
-        universalInitialized = profileProbe.getBool(VEHICLE_UNIVERSAL_INIT_KEY, false);
-        storedProfile = profileProbe.getUChar(VEHICLE_PROFILE_KEY, VEHICLE_PROFILE_NONE);
-        vehicleProfileMigrationNotice = profileProbe.getBool(VEHICLE_MIGRATION_NOTICE_KEY, false);
-      }
-      const bool profileProbeReadOk = profileProbeOpened && profileProbe.ok();
-      profileProbe.end();
-
-      if (!profileProbeReadOk) {
-        vehicleProfileNvsError = true;
-        vehicleProfileSetupMode = true;
-        P4CAN_SERIAL_PRINTLN("Vehicle profile read failed -> SAFE SETUP MODE, preserving NVS");
-      } else if (!vehicleProfileValid(storedProfile)) {
-        if (!universalInitialized) {
-          P4CAN_SERIAL_PRINTLN("Universal first boot: erasing previous NVS configuration...");
-          if (P4_CAN_DIAG_NVS_WRITE(5, nvs_flash_erase()) == ESP_OK && nvs_flash_init() == ESP_OK &&
-              vehicleProfileWriteBootstrapMarker(true)) {
-            vehicleProfileMigrationNotice = true;
-          } else {
-            vehicleProfileNvsError = true;
-            P4CAN_SERIAL_PRINTLN("Universal migration erase/re-init failed -> SAFE SETUP MODE");
-          }
-        }
-        vehicleProfileSetupMode = true;
-      } else if (!vehicleProfileLoadFromNvs()) {
-        vehicleProfileSetupMode = true;
-        P4CAN_SERIAL_PRINTLN("Vehicle profile invalid/incomplete -> SAFE SETUP MODE");
-      }
+    }
+    if (!vehicleProfileNvsError) {
+      (void)vehicleProfileEnsureFixedModelY2024();
     }
   }
 
@@ -201,20 +157,11 @@ void setup() {
     restartP4CanSafely();
   }
 
-  // No valid profile means fail-closed setup mode: Wi-Fi/Web/OTA/profile
-  // selection only. CAN controllers, CAN tasks, recovery supervisor and BLE
-  // are not initialized.
-  if (vehicleProfileSetupMode || vehicleProfileNvsError) {
-    P4CAN_SERIAL_PRINTF("PROFILE SETUP MODE profile=%u nvsError=%s migrationNotice=%s\n",
-                  (unsigned)activeVehicleProfile, vehicleProfileNvsError ? "YES" : "NO",
-                  vehicleProfileMigrationNotice ? "YES" : "NO");
+  if (vehicleProfileNvsError) {
     wifiApBootStart();
     BaseType_t retWeb = xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, 1, &webTaskHandle, 0);
-    if (retWeb != pdPASS) {
-      P4CAN_SERIAL_PRINTF("Web task creation failed in setup mode: %d\n", retWeb);
-      restartP4CanSafely();
-    }
-    P4CAN_SERIAL_PRINTLN("BOOT SAFE SETUP MODE");
+    if (retWeb != pdPASS) restartP4CanSafely();
+    P4CAN_SERIAL_PRINTLN("BOOT SAFE RECOVERY MODE (NVS ERROR)");
     return;
   }
 
@@ -224,25 +171,15 @@ void setup() {
                 activeProfileCanBName(),
                 turnSignalVariantName(activeTurnSignalVariant));
 
-  // Load configs. Universal v3.x starts from a full fresh NVS on first Universal boot,
-  // so only the Universal schema/default interpretation is required here.
+  // Load configs for 2024 Model Y HW4.0 FSD.
   nvsSchemaRead();
-  (void)(featureConfigMigrateToSchema2() && featureConfigMigrateToSchema3());
   featureCfgLoad();
-  fsdSettingsLoad();
   gearShiftConfigLoad();
-  feifanEapNrLoad();
-  serviceSettingsLoad();
   lightingSettingsLoad();
   seatMemoryLoad();
-  continuousApControlLoad();
   nagCfgLoad();
-  summonCfgLoad();
-  ulcCfgLoadAndMigrate();
   retiredLabSpeedSettingsCleanup();
   visionControlCfgLoad();
-  autoLaneChangeLabCfgLoadAndMigrate();
-  countryOverrideCfgLoad();
   r79CfgLoad();
   s3xyAutoLoadConfig();
   nvsSchemaFinalize();
@@ -258,26 +195,15 @@ void setup() {
 
   P4CAN_SERIAL_PRINTF("Nag mode=%u id=0x%03X torqueCount=%u enabled=%u\n",
     nagCfg.mode, nagCfg.targetId, nagCfg.torqueCount, nagCfg.enabled);
-  P4CAN_SERIAL_PRINTLN("Summon Monitor=ALWAYS_ON (state/capture/priority only)");
-  P4CAN_SERIAL_PRINTF("TLSSC enabled=%s highwayGate=%s (0x3FD mux0 bit38/39)\n",
-                tlsscEnabled ? "true" : "false",
-                tlsscHighwayGateEnabled ? "true" : "false");
-  P4CAN_SERIAL_PRINTF("LAB enabled=%s ULC alcOff=%u blind=%u ulcOff=%u confirmTiming=%u legacyGate=AUTOSTEER policyGate=AP_ACTIVE\n",
-                labMenuEnabled ? "ON" : "OFF",
-                (unsigned)lab3f8AlcMode, (unsigned)lab3f8UlcBlindMode,
-                (unsigned)lab3f8UlcOffHighwayMode, (unsigned)ulcNoConfirmTimingMode);
-  P4CAN_SERIAL_PRINTF("R79 mode=1 bit19=0 bit47=%s bit18Mode=%u mode1WaitMode=%u mode1DelayMs=%u policy=DEFAULT_ON_MANUAL_DR_SUSPEND\n",
-                r79Hw3Active() ? "STOCK" : "1", (unsigned)r79Bit18Policy,
+  P4CAN_SERIAL_PRINTLN("Summon Monitor=ALWAYS_ON (state/capture/priority + range unlock)");
+  P4CAN_SERIAL_PRINTF("R79 HW4.0 mode=1 bit19=0 bit47=1 bit18Mode=%u mode1WaitMode=%u mode1DelayMs=%u\n",
+                (unsigned)r79Bit18Policy,
                 (unsigned)r79Mode1TxWaitMode, (unsigned)r79Mode1DelayMs);
   P4CAN_SERIAL_PRINTF("S3XY bluetooth=%s auto-connect=%s registry=%u/%u\n",
                 s3xyBluetoothEnabled ? "ON" : "OFF",
                 s3xyAutoEnabled ? "true" : "false",
                 (unsigned)s3xyRegisteredCount(), (unsigned)S3XY_MAX_DEVICES);
 
-  // Board power-on is treated as the wake signal for RX.
-  // Existing per-feature validity gates still control every injection/TX path.
-  // GPIO faults are separate from profile setup so the ordinary Settings page
-  // remains available to repair wiring; never install CAN/start its tasks or BLE.
   if (!p4CanGpioValid) {
     Serial.printf("[P4-CAN] %s; WiFi/dashboard recovery only\n", p4CanGpioLastError);
     wifiApBootStart();
@@ -287,7 +213,6 @@ void setup() {
   }
   P4CAN_SERIAL_PRINTLN("Driver-wake power detected. Starting CAN init immediately...");
 
-  // Match the reference's physical controller order, regardless of profile.
   bool allCanReady = true;
   for (uint8_t bus = 0; bus < P4_CAN_COUNT; ++bus) {
     const bool ready = p4CanInstall(bus, canUsbPassive(),
@@ -299,16 +224,13 @@ void setup() {
   }
   nativeAReady = p4CanOnline[p4CanBusA()];
   twaiReady = p4CanOnline[p4CanBusB()];
-  // YL additional BODY is optional for VEHICLE R79; keep its failure visible
-  // while allowing the required VEHICLE/PARTY pair to start normally.
-  if (!allCanReady && !(activeProfileIsYl() && nativeAReady && twaiReady))
+  if (!allCanReady)
     restartP4CanSafely();
   canTwaiResetErrorAlertWindow();
   canInitTime = millis();
   bootCaptureMarkOnce(&bootCapCanInitDoneMs);
   if (!recoveryStartCanTasks()) restartP4CanSafely();
   if(xTaskCreatePinnedToCore(gearShiftTask,"autoShift",12288,nullptr,2,nullptr,0)!=pdPASS)restartP4CanSafely();
-  if(xTaskCreatePinnedToCore(feifanEapNrTask,"eapNr",4096,nullptr,2,nullptr,0)!=pdPASS)restartP4CanSafely();
   if(xTaskCreatePinnedToCore(lightingTask,"lighting",6144,nullptr,1,nullptr,0)!=pdPASS)restartP4CanSafely();
   if(xTaskCreatePinnedToCore(seatMemoryTask,"seatMem",4096,nullptr,1,nullptr,0)!=pdPASS)restartP4CanSafely();
   bootCaptureMarkOnce(&bootCapCanTasksStartedMs);
@@ -321,7 +243,6 @@ void setup() {
 
   P4CAN_SERIAL_PRINTF("[BOOT] CAN RX tasks started at %lu ms\n", (unsigned long)(millis() - bootTime));
 
-  // Start Wi-Fi/web after the CAN receive path is live.
   wifiApBootStart();
   BaseType_t retWeb = xTaskCreatePinnedToCore(webTask, "web", 8192, nullptr, 1, &webTaskHandle, 0);
   if (retWeb != pdPASS) {
@@ -329,14 +250,10 @@ void setup() {
     restartP4CanSafely();
   }
 
-  // S3XY BLE task runs independently on core 0. If Bluetooth Master is OFF it
-  // never initializes BLEDevice at all. If ON, the mapper remains lazy with no
-  // saved target and auto-initializes for saved targets or explicit commands.
   if (s3xyBluetoothEnabled) {
     BaseType_t retS3xy = xTaskCreatePinnedToCore(s3xyMapperTask, "s3xyMap", 8192, nullptr, 1, &s3xyTaskHandle, 0);
     if (retS3xy != pdPASS) {
       P4CAN_SERIAL_PRINTF("S3XY mapper task creation failed: %d\n", retS3xy);
-      // Mapping is diagnostic only; do not reboot or disturb proven CAN logic.
     }
   } else {
     s3xyTaskHandle = nullptr;

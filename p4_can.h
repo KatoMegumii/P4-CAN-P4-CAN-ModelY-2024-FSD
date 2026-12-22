@@ -31,7 +31,6 @@ static bool p4CanGpioValid = true;
 static const char *const p4CanNames[] = {"BODY", "CHASSIS", "PARTY"};
 static inline const char *p4CanRoleName(uint8_t bus) {
   if (bus >= P4_CAN_COUNT) return "UNKNOWN";
-  if (activeProfileIsYl()) return bus == 0 ? "VEHICLE" : bus == 1 ? "BODY" : "PARTY";
   return p4CanNames[bus];
 }
 static twai_handle_t p4CanHandles[P4_CAN_COUNT] = {};
@@ -56,11 +55,10 @@ static volatile uint32_t p4CanBusErrors[P4_CAN_COUNT] = {}, p4CanArbLost[P4_CAN_
 static volatile uint32_t p4CanDriverTxFailed[P4_CAN_COUNT] = {}, p4CanStatusMs[P4_CAN_COUNT] = {};
 static volatile uint32_t p4CanRecoveries[P4_CAN_COUNT] = {}, p4CanRecoveryFailures[P4_CAN_COUNT] = {};
 
-// A/B identify existing feature routes, not connectors. YL user names:
-// A=PARTY, B=VEHICLE(original VH), extra=BODY; internal enums are retained. Other models: A=Body, B=Chassis, extra=Party.
-static inline uint8_t p4CanBusA() { return activeProfileIsYl() ? P4_PARTY : P4_BODY; }
-static inline uint8_t p4CanBusB() { return activeProfileIsYl() ? P4_BODY : P4_CHASSIS; }
-static inline uint8_t p4CanBusExtra() { return activeProfileIsYl() ? P4_CHASSIS : P4_PARTY; }
+// Standard 3-bus Model Y 2024 HW4.0 mapping: A=BODY, B=CHASSIS, Extra=PARTY.
+static inline constexpr uint8_t p4CanBusA() { return P4_BODY; }
+static inline constexpr uint8_t p4CanBusB() { return P4_CHASSIS; }
+static inline constexpr uint8_t p4CanBusExtra() { return P4_PARTY; }
 static inline uint8_t p4CanLogicalBus(uint8_t route) {
   return route == 0 ? p4CanBusA() : route == 1 ? p4CanBusB() : p4CanBusExtra();
 }
@@ -91,18 +89,8 @@ struct P4CanTimingConfiguration {
   twai_timing_config_t timing;
 };
 static P4CanTimingConfiguration p4CanConfiguredTiming(uint8_t bus) {
+  (void)bus;
   P4CanTimingConfiguration config = {500000u, TWAI_TIMING_CONFIG_500KBITS()};
-  if (activeProfileIsYl() && bus == P4_CHASSIS) {
-    // YL physical CAN2 is BODY. Preserve XTAL and 500 kbit/s.
-    // P4 requires an even BRP: XTAL40 / 4MHz = 10, 8 TQ/bit,
-    // sample at (1 + 6) / 8 = 87.5%. SJW must not exceed TSEG2.
-    config.timing.quanta_resolution_hz = 4000000u;
-    config.timing.brp = 0u;
-    config.timing.prop_seg = 0u;
-    config.timing.tseg_1 = 6u;
-    config.timing.tseg_2 = 1u;
-    config.timing.sjw = 1u;
-  }
   return config;
 }
 static uint32_t p4CanConfiguredBitrate(uint8_t bus) {
@@ -112,7 +100,7 @@ static uint32_t p4CanConfiguredBitrate(uint8_t bus) {
 static bool p4CanInstall(uint8_t bus, bool passive, uint32_t txQueueLength = 32) {
   if (bus >= P4_CAN_COUNT || p4CanHandles[bus]) return false;
   if (!p4CanGpioValid) { p4CanInitError[bus] = ESP_ERR_INVALID_STATE; return false; }
-  const bool effectivePassive = p4CanReceiveOnlyPure(activeProfileIsYl(), bus, passive);
+  const bool effectivePassive = p4CanReceiveOnlyPure(bus, passive);
   twai_general_config_t g = TWAI_GENERAL_CONFIG_DEFAULT_V2(
       bus, (gpio_num_t)p4CanTxPins[bus], (gpio_num_t)p4CanRxPins[bus],
       effectivePassive ? TWAI_MODE_LISTEN_ONLY : TWAI_MODE_NORMAL);
@@ -123,7 +111,7 @@ static bool p4CanInstall(uint8_t bus, bool passive, uint32_t txQueueLength = 32)
   twai_timing_config_t t = p4CanConfiguredTiming(bus).timing;
   twai_filter_config_t f = TWAI_FILTER_CONFIG_ACCEPT_ALL();
   p4CanPassive[bus] = effectivePassive;
-  P4_CAN_DIAG_RX_CONFIG(bus, activeProfileIsYl() && bus == P4_CHASSIS);
+  P4_CAN_DIAG_RX_CONFIG(bus, false);
   p4CanInitError[bus] = twai_driver_install_v2(&g, &t, &f, &p4CanHandles[bus]);
   if (p4CanInitError[bus] != ESP_OK) return false;
   P4_CAN_DIAG_EPOCH(bus);
@@ -381,12 +369,7 @@ static esp_err_t p4CanSendB(const twai_message_t *f, TickType_t wait = 0, uint8_
     p4MasterKillReject(bus, canId, f->data, f->data_length_code, source);
     return ESP_ERR_INVALID_STATE;
   }
-  // YL R79 depends on VEHICLE transport and PARTY state, not additional BODY.
-  // Only the explicit guarded priority route gets this exception. Ordinary
-  // features retain their existing all-controller admission requirements.
-  const bool ready = priority && activeProfileIsYl()
-      ? p4CanOnline[p4CanBusA()] && p4CanOnline[bus] && p4CanHandles[bus]
-      : p4CanAllRunning();
+  const bool ready = p4CanAllRunning();
   if (!ready) {
     P4_R79_TIMING_GATE_REASON(bus, f, wait, ESP_ERR_INVALID_STATE, p4_r79_timing::ALL_CONTROLLERS_NOT_READY);
     P4_CAN_DIAG_TX(bus, f, ESP_ERR_INVALID_STATE, false, source);

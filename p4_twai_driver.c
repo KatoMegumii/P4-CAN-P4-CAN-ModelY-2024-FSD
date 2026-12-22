@@ -32,6 +32,12 @@
 #include "soc/io_mux_reg.h"
 #include "soc/twai_periph.h"
 #include "hal/twai_hal.h"
+#ifndef TWAI_HAL_EVENT_TX_BUFF_FREE
+#define TWAI_HAL_EVENT_TX_BUFF_FREE TWAI_HAL_EVENT_TX0_DONE
+#endif
+#ifndef TWAI_HAL_EVENT_TX_SUCCESS
+#define TWAI_HAL_EVENT_TX_SUCCESS TWAI_HAL_EVENT_TX0_SUCCESS
+#endif
 #include "hal/twai_ll.h"
 #include "esp_rom_gpio.h"
 #if SOC_TWAI_SUPPORT_SLEEP_RETENTION

@@ -1,11 +1,8 @@
 #pragma once
 #include "lighting_reference_pure.h"
-#include "../auto_blinker_pure.h"
+#include "../stalk_tx_pure.h"
 #include "../tesla_can_fields_pure.h"
 
-#ifndef P4_TLSSC_NR_PRIORITY_YIELD
-#define P4_TLSSC_NR_PRIORITY_YIELD(nowMs) (false)
-#endif
 #ifndef P4_LIGHTING_BODY_TX_SUPPORTED
 #define P4_LIGHTING_BODY_TX_SUPPORTED() (true)
 #endif
@@ -308,27 +305,6 @@ static void lightingObserve(uint8_t bus,uint32_t id,uint8_t dlc,const uint8_t *d
             memcmp(data,s.vcleftMux1.last,8)==0;
         if(hbMux1&&!vcEcho){
           s.vcleftMux1.valid=true;s.vcleftMux1.ms=ms;s.vcleftMux1.dlc=8;memcpy(s.vcleftMux1.data,data,8);
-          const bool hbPressed=hbPressedRaw;
-          const bool wasHbPressed=s.ext.pressed;
-          lightingExtGestureFeedPure(s.ext,lightingStalklessGesture,lightingDoubleFlashCount,hbPressed,ms);
-          if(activeTurnSignalVariant!=TURN_SIGNAL_STALK){
-            bool strobeDisarmedThisPress=false;
-            if(lightingStrobeGesture){
-              const bool pullEdge=hbPressed&&!wasHbPressed;
-              const int8_t act=lightingHsGestureFeedPure(s.hsGesture,ms,pullEdge,s.hs2.armed,s.hs2.armedAtMs,lightingHsStepMs);
-              if(act==LIGHTING_HS_ACTION_ARM){
-                lightingHs2ArmAtPure(s.hs2,ms);
-                s.strobeReleaseNeeded=false;
-              }else if(act==LIGHTING_HS_ACTION_DISARM){
-                if(s.hs2.pull)s.strobeReleaseNeeded=true;
-                lightingHs2DisarmPure(s.hs2);
-                strobeDisarmedThisPress=true;
-              }
-            }
-            if(lightingPermission&&ap&&hbPressed&&!wasHbPressed&&!strobeDisarmedThisPress){
-              lightingAp1RunStepPure(s.run,true,true,true,ms);
-            }
-          }
         }
         if(lightingPilotMode==1u){
           if(lightingRearFogGesturePure(data,true)){
@@ -430,8 +406,6 @@ static void lightingObserve(uint8_t bus,uint32_t id,uint8_t dlc,const uint8_t *d
 }
 static void lightingService(){
   const uint32_t now=millis();
-  // 最高优先级保护：当 TLSSC 免重启窗口需要抢占发送 0x331 时，灯光任务立即让出总线屏障锁。
-  if(P4_TLSSC_NR_PRIORITY_YIELD(now))return;
   if(!canTxBarrierMutex||xSemaphoreTake(canTxBarrierMutex,0)!=pdTRUE)return;
   const uint32_t epoch=canTxBarrierState.epoch;
   const bool bodyTxAllowed=P4_LIGHTING_BODY_TX_SUPPORTED();
@@ -478,7 +452,7 @@ static void lightingService(){
     const bool beam=(lightingPermission&&ap&&s.run.running)||s.ext.latchedHighBeam;
     const bool hornPullLevel=lightingHornFlashStepPure(s.horn,lightingHornFlash,now);
     const bool hornActiveNow=s.horn.active;
-    const bool isStalkCar=(activeTurnSignalVariant==TURN_SIGNAL_STALK);
+    const bool isStalkCar=true;
     const bool extHoldStrobe=s.ext.holdStrobeActive;
     const bool extDoubleBurst=s.ext.doubleBurstEdgesLeft>0u;
     const bool ext249Active=isStalkCar&&(extHoldStrobe||extDoubleBurst);
@@ -569,20 +543,15 @@ static void lightingService(){
       stalkOut.data[0]=leftStalkChecksumPure(stalkOut.data,stalkCounter);s.lastStalkAttempt=now;
     }
 
-    // B) 0x3E9 车身通路（AP 远光 / 无拨杆远光爆闪与长按 / 近光跟随爆闪 / 动态刹车灯）
+    // B) 0x3E9 车身通路（AP 远光 / 近光跟随爆闪 / 动态刹车灯，2024 Model Y 有拨杆版）
     bool bodyStrobeActive=false,bodyStrobeLevel=false;
-    if(!isStalkCar){
-      if(s.hs2.armed){bodyStrobeActive=true;bodyStrobeLevel=hs2Level;}
-      else if(extHoldStrobe){bodyStrobeActive=true;bodyStrobeLevel=s.ext.holdStrobePull;}
-      else if(extDoubleBurst){bodyStrobeActive=true;bodyStrobeLevel=s.ext.doubleBurstPull;}
-      else if(hornActiveNow){bodyStrobeActive=true;bodyStrobeLevel=hornPullLevel;}
-    }else if(lightingLowBeamFollowStrobe){
+    if(lightingLowBeamFollowStrobe){
       if(s.hs2.armed){bodyStrobeActive=true;bodyStrobeLevel=hs2Level;}
       else if(extHoldStrobe){bodyStrobeActive=true;bodyStrobeLevel=s.ext.holdStrobePull;}
       else if(extDoubleBurst){bodyStrobeActive=true;bodyStrobeLevel=s.ext.doubleBurstPull;}
       else if(hornActiveNow){bodyStrobeActive=true;bodyStrobeLevel=hornPullLevel;}
     }
-    const bool bodyReleaseNow=(!bodyStrobeActive&&(s.extBody3e9Sent||s.horn3e9Sent||(!isStalkCar&&(s.strobeReleaseNeeded||s.ext.releaseNeeded||s.horn.releaseNeeded))));
+    const bool bodyReleaseNow=(!bodyStrobeActive&&(s.extBody3e9Sent||s.horn3e9Sent));
     const bool bodyFlipped=(bodyStrobeActive&&(bodyStrobeLevel!=s.lastBodyStrobePullSent||!s.extBody3e9Sent));
     if(s.body.valid&&lightingAgeOkPure(now,s.body.ms,3000u)&&(bodyFlipped||bodyReleaseNow||uint32_t(now-s.lastBodyAttempt)>=20u)&&
        (beam||requested||s.dynSent||bodyStrobeActive||bodyReleaseNow)){
@@ -600,29 +569,9 @@ static void lightingService(){
       }else{
         lightingApplyApForcedHighBeamPure(bodyOut.data,false,true);
         extBodyNext=false;horn3e9Next=false;
-        if(!isStalkCar){s.strobeReleaseNeeded=false;s.ext.releaseNeeded=false;s.horn.releaseNeeded=false;}
       }
       bodyCounter=(s.body.counter+1u)&15u;bodyOut.data[6]=(bodyOut.data[6]&15u)|(bodyCounter<<4);
       bodyOut.data[7]=teslaAdditiveChecksumPure(0x3e9u,bodyOut.data);s.lastBodyAttempt=now;
-    }
-
-    // B2) 无拨杆车型 0x3C2 VCLEFT_switchStatus MUX1 高光按键注入（支持日间/非AP远光闪灯、爆闪、双按、长按锁存与 AP 强制远光补发）
-    if(!isStalkCar&&!blinkerBusy&&s.vcleftMux1.valid&&lightingAgeOkPure(now,s.vcleftMux1.ms,1500u)){
-      const bool apBeamNeed3c2=(lightingPermission&&ap&&s.run.running)&&!lit;
-      const bool vcWantOn=bodyStrobeActive?bodyStrobeLevel:(s.ext.latchedHighBeam||apBeamNeed3c2);
-      const bool vcActive=bodyStrobeActive||s.ext.latchedHighBeam||apBeamNeed3c2;
-      const bool vcRelease=(!vcActive&&s.vcleft3c2Sent);
-      const bool vcFlipped=(vcActive&&(vcWantOn!=s.lastVcleftPullSent||!s.vcleft3c2Sent));
-      if((vcActive||vcRelease)&&(vcFlipped||uint32_t(now-s.lastVcleftAttempt)>=20u)){
-        sendVcleft=true;vcleftOut.can_id=LIGHTING_ID_VCLEFT_SWITCH;vcleftOut.can_dlc=8;
-        memcpy(vcleftOut.data,s.vcleftMux1.data,8);
-        vcleftOut.data[LIGHTING_3C2_D5]=(uint8_t)((vcleftOut.data[LIGHTING_3C2_D5]&LIGHTING_3C2_HIGH_BEAM_CLEAR_MASK)|
-            (vcWantOn?LIGHTING_3C2_HIGH_BEAM_SET:0x00u));
-        if(lightingLowBeamFollowStrobe&&bodyStrobeActive&&vcWantOn){
-          vcleftOut.data[LIGHTING_3C2_D6]=(uint8_t)(vcleftOut.data[LIGHTING_3C2_D6]|LIGHTING_3C2_BOTH_LAMPS_MASK);
-        }
-        vcleftNextSent=vcActive;vcleftNextPull=vcWantOn;s.lastVcleftAttempt=now;
-      }
     }
 
     // C) 0x273 前后雾灯融合随动通路（后雾灯领航 + 倒车后雾灯 + 转向辅助前雾灯）

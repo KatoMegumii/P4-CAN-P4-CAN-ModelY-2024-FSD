@@ -55,8 +55,7 @@ static String gearShiftStatusToJson() {
   const bool profileSupported=!vehicleProfileSetupMode && !vehicleProfileNvsError &&
       activeCanAIsBody() && activeCanBIsChassis();
   const gearshift::Protocol configuredProtocol=cfg.protocol;
-  cfg.protocol=gearShiftEffectiveProtocol(
-      activeVehicleProfile==VEHICLE_MODEL_Y_JUNIPER,cfg.protocol);
+  cfg.protocol=gearShiftEffectiveProtocol(false,cfg.protocol);
   String out; out.reserve(3400); JsonWriterArduino j(out);
   j.boolean("ok",true); j.string("schema","p4can.gear-shift.control.v1");
   j.boolean("executionEnabled",cfg.enabled); j.boolean("displayOnly",!cfg.enabled);

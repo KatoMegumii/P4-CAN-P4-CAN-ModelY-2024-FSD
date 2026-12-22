@@ -192,7 +192,6 @@ static void seatMemoryObserve(uint8_t bus, uint32_t canId, uint8_t dlc,
 
 static void seatMemoryService() {
   const uint32_t now = (uint32_t)millis();
-  if (P4_TLSSC_NR_PRIORITY_YIELD(now)) return;
   if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE) return;
 
   const uint32_t epoch = canTxBarrierState.epoch;
