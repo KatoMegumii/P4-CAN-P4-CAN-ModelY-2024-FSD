@@ -12,7 +12,7 @@
 | **固件版本号** | `v3.35.3-MY24-HW4-FSD`（定义于 `P4-CAN-Universal-v3.35.3.ino`） |
 | **Profile / Topology** | 永久锁定 `VEHICLE_MODEL_Y_LEGACY` (`3`) + `VEHICLE_TOPOLOGY_TRIPLE_STANDARD` (`2`) + `TURN_SIGNAL_STALK` (`1`) |
 | **启动行为** | `vehicleProfileSetupMode` 恒为 `false`，`setup()` 调用 `vehicleProfileEnsureFixedModelY2024()` 自动锁定配置并直接初始化三路 CAN，无首次开机车型选择向导 |
-| **R79 bit47 策略** | HW4.0 专用：强制 `bit47 = 1`（`preserveBit47 = false`），无 HW3 开关 |
+| **R79 策略** | HW4.0 专用默认策略（`bit47=1`、`bit18=STOCK`、Mode 1 立即回声、2 ms 等待、MUX2+150 ms 重注入、AP 控制关、人工驾驶关）；**已移除前端「设置 → R79」配置面板**（底层 `0x3FD MUX1` 引擎与 `/api/r79/*` 保留以支撑 DMS/视觉限速及首页状态卡） |
 | **转向拨杆类型** | 实体拨杆（`0x249`），无无拨杆（`0x3C2`）逻辑 |
 | **主控与无线硬件** | ESP32-P4 + ESP32-C6 / C5（ESP-Hosted SDIO `18/19/14–17/54`）、32 MB Flash + PSRAM、3 × SN65HVD230 CAN 收发器 |
 | **三路 CAN 默认映射** | `CAN 1 = BODY`（TWAI 0，TX GPIO4 / RX GPIO5）<br>`CAN 2 = CHASSIS`（TWAI 1，TX GPIO26 / RX GPIO27）<br>`CAN 3 = PARTY`（TWAI 2，TX GPIO2 / RX GPIO3）<br>均固定 `500 kbit/s`，可在「设置 → CAN GPIO」重映射或自动扫描 |
@@ -64,8 +64,8 @@ python tools/build_demo.py
     "<path-to-P4-CAN-Universal-v3.35.3>"
   ```
 - **当前已验证基线指标**：
-  - `dashboard_source.html`：`731,744 B` → `index_html.h` gzip：`216,475 B`
-  - 固件 Sketch：`1,698,364 B`（占 4.5 MB App 分区 **35%**，较原版 1,919,198 B 瘦身 ~215 KB）
+  - `dashboard_source.html`：`715,145 B` → `index_html.h` gzip：`212,209 B`
+  - 固件 Sketch：`1,694,100 B`（占 4.5 MB App 分区 **35%**，较原版 1,919,198 B 瘦身 ~220 KB）
   - 全局静态内存（DRAM）：`164,104 B`（50%），剩余 `163,576 B`
 
 ---
