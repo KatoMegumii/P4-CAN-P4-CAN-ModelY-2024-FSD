@@ -65,8 +65,8 @@ python tools/build_demo.py
   ```
 - **当前已验证基线指标**：
   - `dashboard_source.html`：`731,744 B` → `index_html.h` gzip：`216,475 B`
-  - 固件 Sketch：`1,691,438 B`（占 4.5 MB App 分区 **35%**，较原版 1,919,198 B 瘦身 ~222 KB）
-  - 全局静态内存（DRAM）：`159,640 B`（48%），剩余 `168,040 B`
+  - 固件 Sketch：`1,698,364 B`（占 4.5 MB App 分区 **35%**，较原版 1,919,198 B 瘦身 ~215 KB）
+  - 全局静态内存（DRAM）：`164,104 B`（50%），剩余 `163,576 B`
 
 ---
 
@@ -115,7 +115,8 @@ python tools/build_demo.py
 | :--- | :--- |
 | `can_research_capture.h` / `can_research_capture_pure.h` | PSRAM 多段只读 CAN 研究抓包器（`SNAPSHOT` / `RAW_TRANSITION`、PRE/POST 窗口、4 标签、CSV 导出） |
 | `r79_timing_capture*.h` / `r79_timing_driver.h` / `r79_timing_web.h` | R79 收发时序 + CAN 2 错误联合抓包器 |
-| `feifan_capture.h` / `driver_monitor_capture*.h` / `can_usb_logger*.h` | 通用 CAN 抓包、DMS 专项抓包、USB CDC 串口 CAN 日志 |
+| `feifan_capture.h` / `driver_monitor_capture*.h` / `can_usb_logger*.h` | **Wi-Fi 实时 CAN 抓包与在线 Diff 引擎**（2 MB PSRAM / 131,072 帧、最多 16 个 ID 过滤、三路总线全量 `ffCapObserve` 挂载、`since=` 游标实时流、2048 槽 Live CAN ID 字节变化 Diff 表）、DMS 专项抓包、USB CDC 串口 CAN 日志 |
+| `tools/p4_wifi_probe.py` | 零依赖 Python 3 Wi-Fi 远程调试与 CAN 逆向 CLI（支持 `status`、`table`、`diff`、`capture`、`stream`、`dump-all`，可直接由 AI 或开发者通过 Wi-Fi AP / Uplink 局域网 IP 调用） |
 | `can_error_journal*.h` / `can_busoff_persistence*.h` / `can_error_hooks.h` | CAN 驱动错误日志与 BUS OFF NVS 持久化取证 |
 | `p4_network.h` / `p4_uplink.h` | Wi-Fi AP（纯 AP 不发网关/DNS 保留手机蜂窝上网）+ STA 上游中继（NAPT） |
 | `web_api.h` / `feifan_api.h` | HTTP REST API、`/api/snapshot` 聚合快照、OTA `/update`、静态面板 gzip 下发 |
@@ -170,16 +171,38 @@ python tools/build_demo.py
   - 召唤：`/api/summon-range-unlock/config`、`/api/summon/stats`
 - **车身与驾驶扩展**：`/api/pedalmap/*`、`/api/preheat/*`、`/api/lighting/*`、`/api/seat-memory/*`、`/api/smartshift/*`、`/api/service-mode/stats`、`/api/service-mode/enter`、`/api/feifan/*`（车身遥测与底盘扩展）
 - **S3XY 物理按键**：`/api/s3xy/*`（stats、bluetooth-enable/disable、auto-enable/disable、scan、pair、device/*、reset-all、log.csv）
-- **抓包与日志下载**：`/api/researchcapture/*`、`/api/capture/*`、`/api/drivermonitor/*`、`/api/system/boot-capture.csv`、`/api/system/can-errors.json`、`/api/system/cana-tx.csv`、`/api/system/canb-tx.csv`
+- **抓包与远程调试（Wi-Fi 直连）**：
+  - 实时抓包与在线 Diff：`/api/capture/status`、`POST /api/capture/start`（`bus=BODY,CHASSIS,PARTY`、`ids=0x249,0x3FD,...` 最多 16 个、`table=1`）、`POST /api/capture/stop`、`/api/capture/frames`（支持 `since=<seq>` 游标分页、`limit` 最大 256）、`/api/capture/csv`、`GET/POST /api/capture/table`（`bus`、`changed=1`、`id`、`on=1|0`、`clear=1`）、`POST /api/capture/mark`（记录当前所有 ID 字节基线用于 Diff）
+  - 一键状态聚合：`/api/debug/summary`（单次 HTTP 拉取系统/CAN/R79/Nag/Summon/DMS/Vision/ISA/Capture/HomeFast 全量状态）
+  - 专项抓包与日志：`/api/researchcapture/*`、`/api/drivermonitor/*`、`/api/system/boot-capture.csv`、`/api/system/can-errors.json`、`/api/system/cana-tx.csv`、`/api/system/canb-tx.csv`
 
 ---
 
 ## 7. 后续新增功能的标准操作配方（Recipes）
 
-### 配方 A：逆向/验证 2024 Model Y HW4.0 的新 CAN 信号
-1. 打开面板「设置 → 实验功能」并进入「实验 → CAN 抓包」。
-2. 选择 `RAW TRANSITION` 模式，给 Slot A/B/C/D 命名（如“开启某功能前 / 开启后”），实车操作触发后下载 `CAN_Research_Capture.csv`。
-3. 确认物理总线（`BODY / CHASSIS / PARTY`）、CAN ID、DLC、是否含 Counter/Checksum 或 MUX 多路复用位，以及是否与第 4 节中已有 TX ID 冲突。
+### 配方 A：通过 Wi-Fi 直接逆向/验证 2024 Model Y HW4.0 的 CAN 信号（AI / PC 推荐工作流）
+1. **联网方式（二选一）**：
+   - **纯 AP 直连**：电脑连上板子 Wi-Fi，默认 `--host 192.168.4.1`。
+   - **推荐（AI 协同不断网）**：在板子 Web 面板「设置 → Wi-Fi 中继（Uplink）」让板子连入手机热点或家里 Wi-Fi，获取板子局域网 IP（如 `192.168.x.y`），电脑与板子同网段即可同时上网调用 AI 并直连板子抓包。
+2. **使用零依赖 CLI `tools/p4_wifi_probe.py` 直接操作**：
+   ```powershell
+   # 一键查看整车 CAN 活性、R79/DMS/Vision/Nag/电池状态
+   python tools/p4_wifi_probe.py --host 192.168.4.1 status
+
+   # 找某个未知车控信号：自动标记基线 -> 实车按一下开关 -> 自动列出发生字节变化的 CAN ID 与精确 bit XOR 差异
+   python tools/p4_wifi_probe.py --host 192.168.4.1 diff --bus BODY
+
+   # 多 ID 过滤抓取 15 秒并自动保存 CSV（支持最多 16 个 ID，2 MB PSRAM 环形缓冲）
+   python tools/p4_wifi_probe.py --host 192.168.4.1 capture --bus CHASSIS --ids 0x3FD,0x399 --duration 15 --out chassis.csv
+
+   # 实时流式监听指定 ID（类 candump 体验）
+   python tools/p4_wifi_probe.py --host 192.168.4.1 stream --bus CHASSIS --ids 0x3FD
+
+   # 一键打包导出全套诊断 JSON + CSV（含错误日志、TX 日志、启动抓包、研究抓包）
+   python tools/p4_wifi_probe.py --host 192.168.4.1 dump-all --out ./diag_dump
+   ```
+3. （备选）若需在车上用手机直接分四段采样，仍可使用面板「实验 → CAN 抓包」（`RAW TRANSITION` 模式）导出 `CAN_Research_Capture.csv`。
+4. 确认物理总线（`BODY / CHASSIS / PARTY`）、CAN ID、DLC、是否含 Counter/Checksum 或 MUX 多路复用位，以及是否与第 4 节中已有 TX ID 冲突。
 
 ### 配方 B：安全新增一个 CAN 注入/控制功能
 1. **纯逻辑层**：新建 `xxx_pure.h`（无 Arduino/ESP 依赖），实现帧解析、安全门控、字节修改与校验和计算。

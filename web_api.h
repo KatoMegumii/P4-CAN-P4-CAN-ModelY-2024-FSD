@@ -3749,21 +3749,73 @@ static void httpCanGpioScan() {
   server.send(200, "application/json", json);
 }
 // End CAN GPIO configuration.
-// ─── 独立抓包（/api/capture/*）────────────────────────────────────────────
+// ─── 独立 Wi-Fi 抓包与在线 CAN ID 状态表（/api/capture/* & /api/debug/summary）─
 static const char *ffCapBusName(uint8_t bus) {
-  return bus == 0 ? "A" : (bus == 1 ? "B" : (bus == 2 ? "C" : "?"));
+  return bus == 0 ? "BODY" : (bus == 1 ? "CHASSIS" : (bus == 2 ? "PARTY" : "?"));
+}
+
+static uint8_t ffCapParseBusMaskArg(const String &raw) {
+  String b = raw;
+  b.trim();
+  b.toUpperCase();
+  if (!b.length() || b == "ALL" || b == "*") return 0x07u;
+  uint8_t mask = 0u;
+  if (b.indexOf("BODY") >= 0 || b.indexOf('A') >= 0 || b.indexOf('0') >= 0 || b.indexOf('1') >= 0) mask |= 0x01u;
+  if (b.indexOf("CHASSIS") >= 0 || b.indexOf('B') >= 0 || b.indexOf('2') >= 0) mask |= 0x02u;
+  if (b.indexOf("PARTY") >= 0 || b.indexOf('C') >= 0 || b.indexOf('3') >= 0) mask |= 0x04u;
+  // 避免 "BODY" 误命中 'B' 或 "CHASSIS" 误命中 'A'/'C'：若含完整总线名则按词精确解析
+  if (b.indexOf("BODY") >= 0 || b.indexOf("CHASSIS") >= 0 || b.indexOf("PARTY") >= 0) {
+    mask = 0u;
+    if (b.indexOf("BODY") >= 0) mask |= 0x01u;
+    if (b.indexOf("CHASSIS") >= 0) mask |= 0x02u;
+    if (b.indexOf("PARTY") >= 0) mask |= 0x04u;
+  }
+  return mask ? mask : 0x07u;
+}
+
+static bool ffCapParseHexIdToken(String tok, uint16_t &outId) {
+  tok.trim();
+  if (tok.startsWith("0x") || tok.startsWith("0X")) tok = tok.substring(2);
+  if (tok.length() == 0 || tok.length() > 4) return false;
+  for (size_t i = 0; i < tok.length(); ++i) {
+    const char c = tok[i];
+    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
+  }
+  const unsigned long val = strtoul(tok.c_str(), nullptr, 16);
+  if (val == 0UL || val > 0x7FFUL) return false;
+  outId = (uint16_t)val;
+  return true;
 }
 
 static String ffCapStatsJson() {
-  String j = "{\"ok\":true,\"on\":";
+  static const char *kHex = "0123456789ABCDEF";
+  String j;
+  j.reserve(320);
+  j = "{\"ok\":true,\"on\":";
   j += ffCapOn ? "true" : "false";
   j += ",\"cap\":"; j += (unsigned long)ffCapCap;
   j += ",\"total\":"; j += (unsigned long)ffCapTotal;
   j += ",\"seq\":"; j += (unsigned long)ffCapSeq;
   j += ",\"busMask\":"; j += (unsigned int)ffCapBusMask;
   j += ",\"idFilter\":"; j += (unsigned int)ffCapId;
-  j += ",\"psram\":"; j += ffCapPsram ? "true" : "false";
+  j += ",\"ids\":[";
+  const uint8_t cnt = ffCapIdCount;
+  for (uint8_t i = 0; i < cnt && i < FF_CAP_MAX_IDS; ++i) {
+    if (i) j += ',';
+    const uint16_t id = ffCapIds[i];
+    j += "\"0x";
+    j += kHex[(id >> 8) & 0x0F];
+    j += kHex[(id >> 4) & 0x0F];
+    j += kHex[id & 0x0F];
+    j += '"';
+  }
+  j += "],\"psram\":"; j += ffCapPsram ? "true" : "false";
   j += ",\"startMs\":"; j += (unsigned long)ffCapStartMs;
+  j += ",\"tableOn\":"; j += ffTableOn ? "true" : "false";
+  j += ",\"tablePsram\":"; j += ffTablePsram ? "true" : "false";
+  j += ",\"tableEntries\":"; j += (unsigned long)ffTableEntries;
+  j += ",\"tableMarked\":"; j += ffTableMarked ? "true" : "false";
+  j += ",\"tableMarkMs\":"; j += (unsigned long)ffTableMarkMs;
   j += ",\"uptimeMs\":"; j += (unsigned long)millis();
   j += "}";
   return j;
@@ -3772,36 +3824,32 @@ static String ffCapStatsJson() {
 static void httpCapStatus() { server.send(200, "application/json", ffCapStatsJson()); }
 
 static void httpCapStart() {
-  uint8_t mask = 0x07;
-  if (server.hasArg("bus")) {
-    String b = server.arg("bus");
-    b.trim(); b.toUpperCase();
-    mask = 0;
-    if (b.indexOf('A') >= 0) mask |= 0x01;
-    if (b.indexOf('B') >= 0) mask |= 0x02;
-    if (b.indexOf('C') >= 0) mask |= 0x04;
-  }
-  uint16_t idFilter = 0;
-  if (server.hasArg("id")) {
-    String raw = server.arg("id");
-    raw.trim();
-    if (raw.startsWith("0x") || raw.startsWith("0X")) raw = raw.substring(2);
-    if (raw.length() > 0 && raw.length() <= 4) {
-      bool hexOk = true;
-      for (size_t i = 0; i < raw.length(); i++) {
-        const char c = raw[i];
-        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
-          hexOk = false;
-          break;
-        }
-      }
-      if (hexOk) idFilter = (uint16_t)strtoul(raw.c_str(), nullptr, 16);
+  uint8_t mask = 0x07u;
+  if (server.hasArg("bus")) mask = ffCapParseBusMaskArg(server.arg("bus"));
+  uint16_t ids[FF_CAP_MAX_IDS] = {};
+  uint8_t idCount = 0u;
+  if (server.hasArg("ids")) {
+    String raw = server.arg("ids");
+    int pos = 0;
+    while (pos <= (int)raw.length() && idCount < FF_CAP_MAX_IDS) {
+      int comma = raw.indexOf(',', pos);
+      String tok = (comma < 0) ? raw.substring(pos) : raw.substring(pos, comma);
+      uint16_t parsed = 0u;
+      if (ffCapParseHexIdToken(tok, parsed)) ids[idCount++] = parsed;
+      if (comma < 0) break;
+      pos = comma + 1;
     }
+  } else if (server.hasArg("id")) {
+    uint16_t parsed = 0u;
+    if (ffCapParseHexIdToken(server.arg("id"), parsed)) ids[idCount++] = parsed;
   }
-  if (!ffCapStart(mask, idFilter)) {
+  if (!ffCapStartMulti(mask, ids, idCount)) {
     server.send(507, "application/json",
                 "{\"ok\":false,\"error\":\"out-of-memory\"}");
     return;
+  }
+  if (server.hasArg("table") && server.arg("table") == "1") {
+    (void)ffTableStart(false);
   }
   server.send(200, "application/json", ffCapStatsJson());
 }
@@ -3816,59 +3864,236 @@ static void httpCapClear() {
   server.send(200, "application/json", ffCapStatsJson());
 }
 
-// 最近 limit 行（按时间正序返回），页面用来做实时列表。
+// 支持两种模式：
+//  1) 带 ?since=<seq>：增量游标拉取（返回 seq >= since 的最多 limit 帧，PC 可 Wi-Fi 连续流式接收）
+//  2) 不带 since：返回最近 limit 帧（默认 30，最大 256）
 static void httpCapFrames() {
   uint32_t limit = server.hasArg("limit") ? (uint32_t)server.arg("limit").toInt() : 30u;
   if (limit == 0u) limit = 30u;
-  if (limit > 60u) limit = 60u;
-  static FfCapEntry snap[60];
-  uint32_t n = 0;
+  if (limit > 256u) limit = 256u;
+  const bool hasSince = server.hasArg("since");
+  const uint32_t reqSince = hasSince ? (uint32_t)strtoul(server.arg("since").c_str(), nullptr, 10) : 0u;
+
   if (!ffCapBuf || ffCapCap == 0u) {
-    server.send(200, "application/json", "{\"ok\":true,\"first\":0,\"rows\":[]}");
+    server.send(200, "application/json",
+                "{\"ok\":true,\"on\":false,\"first\":0,\"next\":0,\"total\":0,\"dropped\":0,\"rows\":[]}");
     return;
   }
+
+  static FfCapEntry snap[256];
+  uint32_t n = 0u, baseSeq = 0u, total = 0u, dropped = 0u;
   portENTER_CRITICAL(&ffCapMux);
-  const uint32_t total = ffCapTotal;
+  total = ffCapTotal;
   const uint32_t cap = ffCapCap;
-  uint32_t have = total < cap ? total : cap;
-  if (have > limit) have = limit;
-  // 从「最新」往回取 have 行，再倒序写出
-  for (uint32_t i = 0; i < have; i++) {
-    const uint32_t back = have - 1u - i;
-    const uint32_t idx = (total - 1u - back) % cap;
-    snap[i] = ffCapBuf[idx];
+  const uint32_t oldest = (total > cap) ? (total - cap) : 0u;
+  if (hasSince) {
+    uint32_t start = reqSince;
+    if (start < oldest) {
+      dropped = oldest - start;
+      start = oldest;
+    }
+    const uint32_t avail = (total > start) ? (total - start) : 0u;
+    const uint32_t take = avail > limit ? limit : avail;
+    baseSeq = start;
+    for (uint32_t i = 0; i < take; ++i) {
+      snap[i] = ffCapBuf[(start + i) % cap];
+    }
+    n = take;
+  } else {
+    uint32_t have = total < cap ? total : cap;
+    if (have > limit) have = limit;
+    baseSeq = total - have;
+    for (uint32_t i = 0; i < have; ++i) {
+      snap[i] = ffCapBuf[(baseSeq + i) % cap];
+    }
+    n = have;
   }
-  n = have;
   portEXIT_CRITICAL(&ffCapMux);
 
-  const uint32_t firstSeq = ffCapFirstSeq();
-  const uint32_t baseSeq = (ffCapTotal >= n) ? (ffCapTotal - n) : 0u;
-  (void)firstSeq;
-  String j = "{\"ok\":true,\"first\":";
-  j += (unsigned long)baseSeq;
-  j += ",\"rows\":[";
-  for (uint32_t i = 0; i < n; i++) {
-    if (i) j += ',';
+  static const char *kHexDigit = "0123456789ABCDEF";
+  server.sendHeader("Cache-Control", "no-store");
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "application/json", "");
+  String chunk;
+  chunk.reserve(2048);
+  chunk += "{\"ok\":true,\"on\":";
+  chunk += ffCapOn ? "true" : "false";
+  chunk += ",\"first\":"; chunk += (unsigned long)baseSeq;
+  chunk += ",\"next\":"; chunk += (unsigned long)(baseSeq + n);
+  chunk += ",\"total\":"; chunk += (unsigned long)total;
+  chunk += ",\"dropped\":"; chunk += (unsigned long)dropped;
+  chunk += ",\"rows\":[";
+  for (uint32_t i = 0; i < n; ++i) {
+    if (i) chunk += ',';
     const FfCapEntry &e = snap[i];
-    j += "{\"seq\":"; j += (unsigned long)(baseSeq + i);
-    j += ",\"ms\":"; j += (unsigned long)e.ms;
-    j += ",\"bus\":\""; j += ffCapBusName(e.bus); j += "\"";
-    j += ",\"id\":"; j += (unsigned int)e.id;
-    j += ",\"dlc\":"; j += (unsigned int)e.dlc;
-    j += ",\"hex\":\"";
-    static const char *kHexDigit = "0123456789ABCDEF";
-    char hb[3];
-    for (uint8_t k = 0; k < e.dlc; k++) {
-      hb[0] = kHexDigit[(e.d[k] >> 4) & 0x0F];
-      hb[1] = kHexDigit[e.d[k] & 0x0F];
-      hb[2] = 0;
-      if (k) j += ' ';
-      j += hb;
+    chunk += "{\"seq\":"; chunk += (unsigned long)(baseSeq + i);
+    chunk += ",\"ms\":"; chunk += (unsigned long)e.ms;
+    chunk += ",\"bus\":\""; chunk += ffCapBusName(e.bus); chunk += "\"";
+    chunk += ",\"id\":"; chunk += (unsigned int)e.id;
+    chunk += ",\"idHex\":\"0x";
+    chunk += kHexDigit[(e.id >> 8) & 0x0F];
+    chunk += kHexDigit[(e.id >> 4) & 0x0F];
+    chunk += kHexDigit[e.id & 0x0F];
+    chunk += "\",\"dlc\":"; chunk += (unsigned int)e.dlc;
+    chunk += ",\"hex\":\"";
+    for (uint8_t k = 0; k < e.dlc; ++k) {
+      if (k) chunk += ' ';
+      chunk += kHexDigit[(e.d[k] >> 4) & 0x0F];
+      chunk += kHexDigit[e.d[k] & 0x0F];
     }
-    j += "\"}";
+    chunk += "\"}";
+    if (chunk.length() >= 1536) {
+      server.sendContent(chunk);
+      chunk = "";
+    }
   }
-  j += "]}";
-  server.send(200, "application/json", j);
+  chunk += "]}";
+  server.sendContent(chunk);
+  server.sendContent("", 0);
+}
+
+static void httpCapTablePost() {
+  if (server.hasArg("clear") && server.arg("clear") == "1") {
+    ffTableClear();
+  }
+  if (server.hasArg("on")) {
+    const bool enable = (server.arg("on") == "1" || server.arg("on") == "true");
+    if (enable) {
+      if (!ffTableStart(false)) {
+        server.send(507, "application/json", "{\"ok\":false,\"error\":\"out-of-memory\"}");
+        return;
+      }
+    } else {
+      ffTableStop();
+    }
+  }
+  server.send(200, "application/json", ffCapStatsJson());
+}
+
+static void httpCapMark() {
+  if (!ffTableMark()) {
+    server.send(507, "application/json", "{\"ok\":false,\"error\":\"out-of-memory\"}");
+    return;
+  }
+  server.send(200, "application/json", ffCapStatsJson());
+}
+
+// GET /api/capture/table?bus=ABC&changed=1&id=0x3FD&limit=512
+static void httpCapTableGet() {
+  const uint8_t busMask = server.hasArg("bus") ? ffCapParseBusMaskArg(server.arg("bus")) : 0x07u;
+  const bool changedOnly = server.hasArg("changed") && (server.arg("changed") == "1" || server.arg("changed") == "true");
+  uint16_t idFilter = 0u;
+  if (server.hasArg("id")) (void)ffCapParseHexIdToken(server.arg("id"), idFilter);
+  uint32_t limit = server.hasArg("limit") ? (uint32_t)server.arg("limit").toInt() : 512u;
+  if (limit == 0u || limit > 1024u) limit = 512u;
+
+  const uint32_t nowMs = (uint32_t)millis();
+  static const char *kHex = "0123456789ABCDEF";
+  server.sendHeader("Cache-Control", "no-store");
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "application/json", "");
+
+  String chunk;
+  chunk.reserve(2048);
+  chunk += "{\"ok\":true,\"tableOn\":"; chunk += ffTableOn ? "true" : "false";
+  chunk += ",\"marked\":"; chunk += ffTableMarked ? "true" : "false";
+  chunk += ",\"markMs\":"; chunk += (unsigned long)ffTableMarkMs;
+  chunk += ",\"uptimeMs\":"; chunk += (unsigned long)nowMs;
+  chunk += ",\"entries\":"; chunk += (unsigned long)ffTableEntries;
+  chunk += ",\"rows\":[";
+
+  if (ffTableBuf) {
+    static FfTableEntry batch[32];
+    uint32_t emitted = 0u;
+    bool first = true;
+    for (uint32_t base = 0; base < FF_TABLE_SLOTS && emitted < limit; base += 32u) {
+      uint32_t n = 0u;
+      portENTER_CRITICAL(&ffTableMux);
+      for (uint32_t j = 0; j < 32u && (base + j) < FF_TABLE_SLOTS; ++j) {
+        const FfTableEntry &e = ffTableBuf[base + j];
+        if (e.key == FF_TABLE_EMPTY_KEY) continue;
+        if (!(busMask & (1u << e.bus))) continue;
+        if (idFilter != 0u && e.id != idFilter) continue;
+        if (changedOnly && e.changedMask == 0u) continue;
+        batch[n++] = e;
+      }
+      portEXIT_CRITICAL(&ffTableMux);
+
+      for (uint32_t j = 0; j < n && emitted < limit; ++j) {
+        const FfTableEntry &e = batch[j];
+        if (!first) chunk += ',';
+        first = false;
+        chunk += "{\"bus\":\""; chunk += ffCapBusName(e.bus);
+        chunk += "\",\"id\":"; chunk += (unsigned int)e.id;
+        chunk += ",\"idHex\":\"0x";
+        chunk += kHex[(e.id >> 8) & 0x0F];
+        chunk += kHex[(e.id >> 4) & 0x0F];
+        chunk += kHex[e.id & 0x0F];
+        chunk += "\",\"dlc\":"; chunk += (unsigned int)e.dlc;
+        chunk += ",\"count\":"; chunk += (unsigned long)e.count;
+        chunk += ",\"changes\":"; chunk += (unsigned long)e.changeCount;
+        chunk += ",\"changedMask\":"; chunk += (unsigned int)e.changedMask;
+        chunk += ",\"ageMs\":"; chunk += (unsigned long)(nowMs - e.lastMs);
+        chunk += ",\"hex\":\"";
+        for (uint8_t k = 0; k < e.dlc; ++k) {
+          if (k) chunk += ' ';
+          chunk += kHex[(e.data[k] >> 4) & 0x0F];
+          chunk += kHex[e.data[k] & 0x0F];
+        }
+        chunk += "\",\"markValid\":"; chunk += e.markValid ? "true" : "false";
+        chunk += ",\"markHex\":\"";
+        if (e.markValid) {
+          for (uint8_t k = 0; k < e.dlc; ++k) {
+            if (k) chunk += ' ';
+            chunk += kHex[(e.markData[k] >> 4) & 0x0F];
+            chunk += kHex[e.markData[k] & 0x0F];
+          }
+        }
+        chunk += "\"}";
+        emitted++;
+        if (chunk.length() >= 1536) {
+          server.sendContent(chunk);
+          chunk = "";
+        }
+      }
+    }
+  }
+  chunk += "]}";
+  server.sendContent(chunk);
+  server.sendContent("", 0);
+}
+
+static String homeFastSnapshotToJson();
+
+// 一站式 Wi-Fi 调试总览（AI / PC CLI 单次请求读取全车关键状态）
+static void httpDebugSummary() {
+  server.sendHeader("Cache-Control", "no-store");
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "application/json", "");
+  server.sendContent("{\"ok\":true,\"fw\":\"" FW_VERSION "\",\"vehicle\":\"Model Y 2024 HW4.0\",\"uptimeMs\":");
+  server.sendContent(String((unsigned long)millis()));
+  server.sendContent(",\"masterKill\":");
+  server.sendContent(p4MasterKill ? "true" : "false");
+  server.sendContent(",\"system\":");
+  server.sendContent(systemStatsToJson());
+  server.sendContent(",\"r79\":");
+  server.sendContent(r79StatsToJson());
+  server.sendContent(",\"nag\":");
+  server.sendContent(nagStatsToJson());
+  server.sendContent(",\"summon\":");
+  server.sendContent(summonStatsToJson());
+  server.sendContent(",\"dms\":");
+  server.sendContent(driverMonitoringControlJson());
+  server.sendContent(",\"vision\":");
+  server.sendContent(getVisionControlStatsJson());
+  server.sendContent(",\"isa\":");
+  server.sendContent(isaSuppressionControlJson());
+  server.sendContent(",\"capture\":");
+  server.sendContent(ffCapStatsJson());
+  server.sendContent(",\"homeFast\":");
+  server.sendContent(homeFastSnapshotToJson());
+  server.sendContent("}");
+  server.sendContent("", 0);
 }
 
 // 整段导出 CSV。逐行 sendContent，不把几十万行拼进一个 String。
@@ -5789,6 +6014,10 @@ static void webTask(void *arg) {
     server.on("/api/capture/clear", HTTP_POST, httpCapClear);
     server.on("/api/capture/frames", HTTP_GET, httpCapFrames);
     server.on("/api/capture/export.csv", HTTP_GET, httpCapCsv);
+    server.on("/api/capture/table", HTTP_GET, httpCapTableGet);
+    server.on("/api/capture/table", HTTP_POST, httpCapTablePost);
+    server.on("/api/capture/mark", HTTP_POST, httpCapMark);
+    server.on("/api/debug/summary", HTTP_GET, httpDebugSummary);
     server.on("/api/drivermonitor/stats", HTTP_GET, httpDriverMonitorStats);
     server.on("/api/drivermonitor/start", HTTP_POST, httpDriverMonitorStart);
     server.on("/api/drivermonitor/reset", HTTP_POST, httpDriverMonitorReset);

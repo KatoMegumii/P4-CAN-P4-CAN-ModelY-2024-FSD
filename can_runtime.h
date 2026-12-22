@@ -335,6 +335,7 @@ static void p4CanDrainExtra() {
     if ((frame.can_id & 0xc0000000UL) != 0) continue;
     preheatRuntimeIngestPhysical(frame.bus, frame.can_id, frame.can_dlc, frame.data);
     const uint32_t rxEpoch=canTxEpochSnapshot(), rxMs=(uint32_t)millis();
+    ffCapObserve(2u, (uint16_t)(frame.can_id & 0x7FFUL), frame.can_dlc, frame.data);
     feifanBatteryObserve(2, (uint16_t)(frame.can_id & 0x7FFUL), frame.can_dlc, frame.data, rxMs);
     feifanBodyObserve(frame.bus, (uint16_t)(frame.can_id & 0x7FFUL), frame.can_dlc, frame.data, rxMs);
     lightingObserve(frame.bus,(uint16_t)(frame.can_id&0x1fffffffUL),frame.can_dlc,frame.data,rxEpoch,rxMs);
@@ -464,6 +465,7 @@ static void canTaskNativeA(void* arg) {
       if ((rxf.can_id & 0xc0000000UL) == 0)
         preheatRuntimeIngestPhysical(rxf.bus, rxf.can_id, rxf.can_dlc, rxf.data);
       if((rxf.can_id&0xc0000000UL)==0){
+        ffCapObserve(0u, (uint16_t)(rxf.can_id & 0x7FFUL), rxf.can_dlc, rxf.data);
         feifanBatteryObserve(0, (uint16_t)(rxf.can_id & 0x7FFUL), rxf.can_dlc, rxf.data, prefetchedRxMs[bi]);
         feifanBodyObserve(P4_BODY, (uint16_t)(rxf.can_id & 0x7FFUL), rxf.can_dlc, rxf.data, prefetchedRxMs[bi]);
         lightingObserve(rxf.bus,(uint16_t)(rxf.can_id&0x1fffffffUL),rxf.can_dlc,rxf.data,rxEpoch,prefetchedRxMs[bi]);
@@ -633,6 +635,7 @@ static void canTaskTwai(void* arg) {
         const uint32_t r79FrameNowMs = (uint32_t)millis();
         mux1StockClaimed = r79ProcessStockFrame(f, timingMux, r79FrameNowMs);
       }
+      if(!f.extd && !f.rtr) ffCapObserve(1u,(uint16_t)f.identifier,f.data_length_code,f.data);
       if(!f.extd && !f.rtr) lightingObserve(p4CanBusB(),(uint16_t)f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr) feifanBatteryObserve(1,(uint16_t)f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) feifanBodyObserve(p4CanBusB(),(uint16_t)f.identifier,f.data_length_code,f.data,stockRxMs);
