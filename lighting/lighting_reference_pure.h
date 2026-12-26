@@ -2150,3 +2150,132 @@ static inline void lightingApplyStrobeDecision3E9Pure(uint8_t data[8], bool lit,
   if (lowBeamFollow) lightingApplyLowBeamPure(data, lit);
 }
 
+// ---------------------------------------------------------------------------
+// Custom Driving Automations (feat/custom-addons):
+//   1. AP/FSD Wiper Suppression (0x3E9 DAS_wiperSpeed + optional 0x273 UI AUTO->OFF)
+//   2. Emergency Brake Auto-Hazard (0x3E9 DAS_hazardLightRequest d0 bits 3..2)
+//   3. Reverse Anti-Dimming Side Mirrors (0x2D3 UI_solarData follow-frame daytime)
+// ---------------------------------------------------------------------------
+
+static constexpr uint16_t LIGHTING_ID_SOLAR_DATA = 0x2D3;        // UI_solarData (observed bus)
+static constexpr uint8_t LIGHTING_3E9_HAZARD_MASK = 0x0Cu;       // d0[3:2] DAS_hazardLightRequest
+static constexpr uint8_t LIGHTING_3E9_HAZARD_ON = 0x04u;         // 1 = DAS_REQUEST_HAZARDS_ON
+static constexpr uint8_t LIGHTING_3E9_WIPER_MASK = 0xF0u;        // d0[7:4] DAS_wiperSpeed
+static constexpr uint8_t LIGHTING_273_D7 = 7u;                   // d7[2:0] UI_wiperRequest
+static constexpr uint8_t LIGHTING_273_WIPER_MASK = 0x07u;
+static constexpr uint8_t LIGHTING_273_WIPER_OFF = 1u;
+static constexpr uint8_t LIGHTING_273_WIPER_AUTO = 2u;
+
+static constexpr uint8_t LIGHTING_AP_WIPER_OFF = 0u;
+static constexpr uint8_t LIGHTING_AP_WIPER_DAS_ONLY = 1u;
+static constexpr uint8_t LIGHTING_AP_WIPER_DAS_AND_UI = 2u;
+
+static inline uint8_t lightingApWiperModeSanitizePure(uint8_t mode) {
+  return mode <= LIGHTING_AP_WIPER_DAS_AND_UI ? mode : LIGHTING_AP_WIPER_OFF;
+}
+
+static inline bool lighting3E9HasWiperDemandPure(const uint8_t data[8]) {
+  return data != nullptr && (data[LIGHTING_3E9_D0] & LIGHTING_3E9_WIPER_MASK) != 0u;
+}
+
+static inline void lightingApplyApWiperOff3E9Pure(uint8_t data[8]) {
+  if (data == nullptr) return;
+  data[LIGHTING_3E9_D0] = (uint8_t)(data[LIGHTING_3E9_D0] & (uint8_t)~LIGHTING_3E9_WIPER_MASK);
+}
+
+static inline bool lighting273IsWiperAutoPure(const uint8_t data[8], uint8_t dlc) {
+  return data != nullptr && dlc >= 8u &&
+         (data[LIGHTING_273_D7] & LIGHTING_273_WIPER_MASK) == LIGHTING_273_WIPER_AUTO;
+}
+
+static inline void lightingApplyWiperOff273Pure(uint8_t data[8]) {
+  if (data == nullptr) return;
+  data[LIGHTING_273_D7] =
+      (uint8_t)((data[LIGHTING_273_D7] & (uint8_t)~LIGHTING_273_WIPER_MASK) |
+                LIGHTING_273_WIPER_OFF);
+}
+
+static inline void lightingApplyHazard3E9Pure(uint8_t data[8], bool on) {
+  if (data == nullptr) return;
+  data[LIGHTING_3E9_D0] =
+      (uint8_t)((data[LIGHTING_3E9_D0] & (uint8_t)~LIGHTING_3E9_HAZARD_MASK) |
+                (on ? LIGHTING_3E9_HAZARD_ON : 0x00u));
+}
+
+static constexpr uint32_t LIGHTING_EMERG_HAZARD_HOLD_MS = 3500u;
+
+static inline uint8_t lightingEmergHazardKphSanitizePure(uint8_t kph) {
+  if (kph == 40u || kph == 50u || kph == 60u) return kph;
+  return 0u;
+}
+
+struct LightingEmergHazardPure {
+  bool active;
+  uint32_t holdUntilMs;
+  uint32_t triggerCount;
+};
+
+static inline void lightingEmergHazardResetPure(LightingEmergHazardPure &s) {
+  s.active = false;
+  s.holdUntilMs = 0u;
+}
+
+static inline bool lightingEmergHazardStepPure(LightingEmergHazardPure &s,
+                                               uint8_t thresholdKph,
+                                               bool brakePressed,
+                                               bool hardBrake,
+                                               uint8_t gear,
+                                               int32_t speedKphX100,
+                                               uint32_t nowMs) {
+  thresholdKph = lightingEmergHazardKphSanitizePure(thresholdKph);
+  if (thresholdKph == 0u || gear != LIGHTING_DYN_GEAR_DRIVE) {
+    s.active = false;
+    s.holdUntilMs = 0u;
+    return false;
+  }
+  const uint32_t stamp = nowMs ? nowMs : 1u;
+  const int32_t minSpeedX100 = (int32_t)thresholdKph * 100;
+  if (brakePressed && hardBrake) {
+    if (s.active) {
+      const uint32_t hold = stamp + LIGHTING_EMERG_HAZARD_HOLD_MS;
+      s.holdUntilMs = hold ? hold : 1u;
+    } else if (speedKphX100 >= minSpeedX100) {
+      s.active = true;
+      s.triggerCount++;
+      const uint32_t hold = stamp + LIGHTING_EMERG_HAZARD_HOLD_MS;
+      s.holdUntilMs = hold ? hold : 1u;
+    }
+  } else if (s.active) {
+    if (s.holdUntilMs == 0u || (int32_t)(stamp - s.holdUntilMs) >= 0) {
+      s.active = false;
+      s.holdUntilMs = 0u;
+    }
+  }
+  return s.active;
+}
+
+// 0x2D3 UI_solarData:
+//   UI_isSunUp : 25|2@1+ -> d3[2:1] (0=SUN_DOWN, 1=SUN_UP, 3=SNA)
+//   UI_solarElevationAngle : 32|8@1- -> d4 int8 deg (-128..126, 127=SNA)
+static inline uint8_t lightingSolarSunUpPure(const uint8_t data[8]) {
+  return data ? (uint8_t)((data[3] >> 1) & 0x03u) : 3u;
+}
+
+static inline int8_t lightingSolarElevDegPure(const uint8_t data[8]) {
+  return data ? (int8_t)data[4] : (int8_t)127;
+}
+
+static inline bool lightingSolarIsNightPure(const uint8_t data[8]) {
+  if (data == nullptr) return false;
+  const uint8_t sun = lightingSolarSunUpPure(data);
+  const int8_t elev = lightingSolarElevDegPure(data);
+  return sun == 0u || (elev != 127 && elev < 0);
+}
+
+static inline void lightingApplySolarDaytimePure(uint8_t data[8]) {
+  if (data == nullptr) return;
+  data[3] = (uint8_t)((data[3] & (uint8_t)~0x06u) | 0x02u);  // UI_isSunUp = 1 (SUN_UP)
+  data[4] = (uint8_t)30;                                     // +30 deg elevation
+}
+
+

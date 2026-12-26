@@ -135,7 +135,7 @@ python tools/build_demo.py
 | **`0x399` / `0x39B`** | `CHASSIS` (`0x399`) / `BODY` (`0x39B`) | RX + TX | `can_core.h` + `tsl9_*` + `isa_suppression_pure.h` | • AP/NOA/FSD 状态读取（`dasAutopilotState4`）<br>• TSL9 Hands-On 降级（老款 Model Y 可选 `BODY 0x39B` 或 `CHASSIS 0x399`）<br>• ISA 限速提示音抑制（`CHASSIS 0x399`） |
 | **`0x334`** | `BODY` | RX + TX | `vehicle_logic.h` + `pedal_map_session_pure.h` + `feifan_super3can.h` | **共享加速/回收帧**：<br>• `apDriveProfile`（AP 内强制 Chill + 指定回收）优先级最高<br>• 退出 AP 后交还给 `pedalMap`（本次行程临时踏板响应）<br>• 与底盘扩展 `q1f`（动力狂暴 byte0=FF）共用，勿同时开 |
 | **`0x249`** | `BODY` | RX + TX | `stalk_tx_pure.h` + `vehicle_logic.h` + `lighting/lighting_runtime.h` | **共享左拨杆帧**：<br>• S3XY 物理按键直接发送左右转向灯 / AP 左右变道<br>• 灯光模块 AP 强制远光 / 远光爆闪 / 喇叭闪远光<br>• 统一使用 `leftStalkChecksumPure` 校验和 |
-| **`0x273` / `0x3E9`** | `BODY` | RX + TX | `lighting/lighting_runtime.h` | 灯光跟帧注入（40 ms 跟帧窗口）：前/后雾灯、转向辅助照明、近光跟随、动态刹车灯；带 `0x273` 回显过滤与 3 次失败自动熔断回 `IDLE` |
+| **`0x273` / `0x3E9` / `0x2D3`** | `BODY`（`0x2D3` 自动适配 `BODY/CHASSIS`） | RX + TX | `lighting/lighting_runtime.h` | 灯光与行车自动化合成帧：<br>• `0x273`：前/后雾灯、转向辅助照明、AP 强力雨刮抑制（`d7[2:0] AUTO→OFF`）<br>• `0x3E9`：AP 远光、近光跟随、动态刹车灯（`d2 bit6`）、急刹自动双闪（`d0[3:2]`）、AP 自动雨刮抑制（`d0[7:4]=0`）<br>• `0x2D3`：倒车夜间临时覆写昼夜/太阳高度角（`UI_isSunUp=1, +30°`）以关闭外后视镜防眩目 |
 | **`0x309` → `0x3DB`** | `CHASSIS` | RX + TX | `vehicle_logic.h` + `summon_range_unlock_pure.h` | 召唤距离解锁（仅实验室开关开启且满足条件时覆盖） |
 | **`0x082` / `0x347`** | `BODY` | RX + TX | `preheat_runtime.h` | 电池手动预热（跟帧检测本车使用的 Trip Planning ID，自动适配 HW4 `0x347` 或经典 `0x082`） |
 | **`0x4F3`** | `BODY` | RX + TX | `seat_memory.h` | 副驾座椅位置读取与四轴驱动；监测到物理开关按下立刻让出控制权 |

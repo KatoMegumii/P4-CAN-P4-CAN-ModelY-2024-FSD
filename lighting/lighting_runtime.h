@@ -58,6 +58,16 @@ struct LightingRuntime {
   uint32_t stalkAccepted=0;          // 通过过滤的 0x249 帧数（车端 + 无害待机帧）
   uint32_t stalkEchoDropped=0;       // 被判为回环丢弃的 0x249 帧数
   uint32_t stalkStaleSkips=0;        // 爆闪因模板过期暂停发送的 tick 数
+  // ── 行车自动化扩展（AP 自动雨刮抑制 / 急刹双闪 / 倒车关后视镜防眩目）──
+  LightingEmergHazardPure emergHazard={};
+  bool emergHazardSent=false;
+  bool apWiperActive=false;
+  bool apWiper273FollowPending=false;
+  uint32_t apWiperTxCount=0;
+  bool solarValid=false, solarSent=false, solarFollowPending=false, reverseNoDimActive=false;
+  uint8_t solarBus=P4_CHASSIS;
+  uint8_t solarData[8]={}, solarLast[8]={};
+  uint32_t solarMs=0, solarSentMs=0, lastSolarAttempt=0, reverseNoDimTxOk=0;
 };
 static portMUX_TYPE lightingSettingsMux=portMUX_INITIALIZER_UNLOCKED;
 static LightingRuntime lightingState;
@@ -74,6 +84,9 @@ static bool lightingLowBeamFollowStrobe=false;
 static bool lightingFrontFogFollowStrobe=false;
 static bool lightingCorneringFog=false;
 static bool lightingFrontFogManual=false;
+static uint8_t lightingApWiperOffMode=0; // 0=off, 1=0x3E9 DAS only, 2=0x3E9 + 0x273 AUTO->OFF
+static uint8_t lightingEmergHazardKph=0; // 0=off, 40/50/60 km/h
+static bool lightingReverseNoDim=false;  // 倒车时 0x2D3 UI_solarData 临时报白天关闭外后视镜防眩目
 static uint32_t lightingTxOk=0,lightingTxFail=0;
 
 static bool lightingApSnapshot(uint32_t now) {
@@ -86,8 +99,8 @@ static bool lightingApSnapshot(uint32_t now) {
   return valid && ms!=0u && lightingApGateActivePure(ap,valid,state,ms,now);
 }
 static void lightingSettingsLoad(){
-  Preferences p;uint32_t raw=0, ext=0, hsStep=LIGHTING_HS_STEP_DEFAULT_MS;
-  if(p.begin("features",true)){raw=p.getUInt("lighting",0);ext=p.getUInt("lighting_ext",0);hsStep=p.getUInt("hsStepMs",LIGHTING_HS_STEP_DEFAULT_MS);p.end();}
+  Preferences p;uint32_t raw=0, ext=0, ext2=0, hsStep=LIGHTING_HS_STEP_DEFAULT_MS;
+  if(p.begin("features",true)){raw=p.getUInt("lighting",0);ext=p.getUInt("lighting_ext",0);ext2=p.getUInt("lighting_ext2",0);hsStep=p.getUInt("hsStepMs",LIGHTING_HS_STEP_DEFAULT_MS);p.end();}
   lightingHsStepMs=(uint16_t)lightingHsStepSanitizePure(hsStep);
   if((raw&~0x3FFu)==0u&&(raw&0x100u)&&((raw>>1)&3u)<=2u){
     lightingPermission=(raw&1u)!=0;
@@ -106,6 +119,33 @@ static void lightingSettingsLoad(){
     lightingFrontFogFollowStrobe=(ext&0x40u)!=0u;
     lightingFrontFogManual=(ext&0x80u)!=0u;
   }
+  if((ext2&0x80000000u)!=0u){
+    lightingApWiperOffMode=lightingApWiperModeSanitizePure((uint8_t)(ext2&0x03u));
+    lightingEmergHazardKph=lightingEmergHazardKphSanitizePure((uint8_t)((ext2>>8)&0xFFu));
+    lightingReverseNoDim=(ext2&0x04u)!=0u;
+  }
+}
+static bool lightingExt2SettingsSave(uint8_t apWiperOffMode,uint8_t emergHazardKph,bool reverseNoDim){
+  apWiperOffMode=lightingApWiperModeSanitizePure(apWiperOffMode);
+  emergHazardKph=lightingEmergHazardKphSanitizePure(emergHazardKph);
+  if(!canTxBarrierMutex||xSemaphoreTake(canTxBarrierMutex,pdMS_TO_TICKS(100))!=pdTRUE)return false;
+  Preferences p;bool saved=false;
+  const uint32_t value=0x80000000u|(uint32_t)(apWiperOffMode&0x03u)|(reverseNoDim?0x04u:0u)|((uint32_t)emergHazardKph<<8);
+  if(p.begin("features",false)){
+    saved=p.putUInt("lighting_ext2",value)==sizeof(uint32_t)&&p.getUInt("lighting_ext2",0)==value;
+    p.end();
+  }
+  if(saved){
+    portENTER_CRITICAL(&lightingSettingsMux);
+    if(emergHazardKph==0u)lightingEmergHazardResetPure(lightingState.emergHazard);
+    if(!reverseNoDim)lightingState.reverseNoDimActive=false;
+    if(apWiperOffMode==0u)lightingState.apWiperActive=false;
+    lightingApWiperOffMode=apWiperOffMode;
+    lightingEmergHazardKph=emergHazardKph;
+    lightingReverseNoDim=reverseNoDim;
+    portEXIT_CRITICAL(&lightingSettingsMux);
+  }
+  xSemaphoreGive(canTxBarrierMutex);return saved;
 }
 static bool lightingExtSettingsSave(bool stalklessGesture,uint8_t doubleFlashCount,bool lowBeamFollow,bool corneringFog,bool frontFogFollow=false,bool frontFogManual=false){
   doubleFlashCount=lightingDoubleFlashSanitizePure(doubleFlashCount);
@@ -248,6 +288,19 @@ static void lightingObserve(uint8_t bus,uint32_t id,uint8_t dlc,const uint8_t *d
     s.rearFogLampOn=nowOn;
     s.rearFogLampMs=ms?ms:1u;
   }
+  if((bus==P4_BODY||bus==P4_CHASSIS)&&id==LIGHTING_ID_SOLAR_DATA&&dlc==8u){
+    const bool echo=s.solarSent&&lightingAgeOkPure(ms,s.solarSentMs,250u)&&memcmp(data,s.solarLast,8)==0;
+    if(!echo){
+      // 优先以首次或当前实际出现 0x2D3 的总线为准；若 BODY 出现则优先记录 BODY
+      if(!s.solarValid||bus==P4_BODY||s.solarBus==bus){
+        s.solarValid=true;
+        s.solarBus=bus;
+        s.solarMs=ms?ms:1u;
+        memcpy(s.solarData,data,8);
+        s.solarFollowPending=true;
+      }
+    }
+  }
   if(id==LIGHTING_ID_VEHICLE_CONTROL&&dlc>=3u&&dlc<=8u){
     const bool fromBody=(bus==P4_BODY);
     if(fromBody||(!s.vcCtrlBodySeen&&!s.vcCtrl.valid)){
@@ -265,6 +318,7 @@ static void lightingObserve(uint8_t bus,uint32_t id,uint8_t dlc,const uint8_t *d
           s.rearFogFollowPending=true;
           s.rearFogFollowMs=ms?ms:1u;
           s.corneringFollowPending=true;
+          s.apWiper273FollowPending=true;
         }
         if((data[LIGHTING_273_D0]&LIGHTING_273_FRONT_FOG_MASK)==0u){
           s.cornering.lastUiZeroMs=ms?ms:1u;
@@ -428,15 +482,19 @@ static void lightingService(){
   CanFrame vcleftOut={};vcleftOut.bus=P4_BODY;bool sendVcleft=false;
   bool vcleftNextSent=false,vcleftNextPull=false;
   CanFrame fogOut={};fogOut.bus=P4_BODY;bool sendFog=false;
+  CanFrame solarOut={};solarOut.bus=P4_CHASSIS;bool sendSolar=false;
   uint8_t stalkCounter=0,bodyCounter=0;
-  bool requested=false,wantRearFogOn=false,isBurstEdge=false,horn3e9Next=false,fogHoldOffStep=false;
+  bool requested=false,emergHazardOn=false,apWiperOffNow=false,wantRearFogOn=false,isBurstEdge=false,horn3e9Next=false,fogHoldOffStep=false;
   bool extBodyNext=false,wantFrontFogOn=false,touchFrontFog=false,cornerHoldOffStep=false;
-  bool frontFogStrobeStep=false,frontFogStrobeRelease=false;
+  bool frontFogStrobeStep=false,frontFogStrobeRelease=false,touchWiper273=false;
   portENTER_CRITICAL(&lightingSettingsMux);
   auto &s=lightingState;
   if(s.epoch!=epoch){s=LightingRuntime{};s.epoch=epoch;}
   if(!transport){
     s.run={};s.train={};s.dynamic={};s.dynSent=false;s.horn3e9Sent=false;
+    s.emergHazard.active=false;s.emergHazard.holdUntilMs=0u;s.emergHazardSent=false;
+    s.apWiperActive=false;s.apWiper273FollowPending=false;
+    s.reverseNoDimActive=false;s.solarFollowPending=false;
     s.extBody3e9Sent=false;s.extStalk249Sent=false;s.vcleft3c2Sent=false;s.lastVcleftPullSent=false;
     lightingHs2ResetPure(s.hs2);s.strobeReleaseNeeded=false;
     lightingHornFlashResetPure(s.horn);
@@ -466,6 +524,9 @@ static void lightingService(){
     const bool driveFresh=gearMs!=0u&&lightingAgeOkPure(now,gearMs,500u)&&speedValid;
     lightingDynHighStepPure(s.dynamic,driveFresh?lightingBrakeMode:0u,brake.brake,brake.hard,gear,driveFresh?speed:0);
     requested=s.dynamic.requested;
+    emergHazardOn=lightingEmergHazardStepPure(s.emergHazard,driveFresh?lightingEmergHazardKph:0u,brake.brake,brake.hard,gear,driveFresh?speed:0,now);
+    apWiperOffNow=(lightingApWiperOffMode!=LIGHTING_AP_WIPER_OFF)&&ap&&s.body.valid&&lightingAgeOkPure(now,s.body.ms,3000u)&&lighting3E9HasWiperDemandPure(s.body.data);
+    s.apWiperActive=apWiperOffNow||(lightingApWiperOffMode==LIGHTING_AP_WIPER_DAS_AND_UI&&ap&&s.vcCtrl.valid&&lighting273IsWiperAutoPure(s.vcCtrl.data,s.vcCtrl.dlc));
     bool fresh=false,lit=false,cancel=false;
     lightingBeamReportPure(now,s.beam6Ms,s.beam6,s.beam5Ms,s.beam5,fresh,lit,cancel,s.beamD4,s.beam5Ms!=0u);
     LightingAp1TopupEventPure event={};
@@ -543,7 +604,7 @@ static void lightingService(){
       stalkOut.data[0]=leftStalkChecksumPure(stalkOut.data,stalkCounter);s.lastStalkAttempt=now;
     }
 
-    // B) 0x3E9 车身通路（AP 远光 / 近光跟随爆闪 / 动态刹车灯，2024 Model Y 有拨杆版）
+    // B) 0x3E9 车身通路（AP 远光 / 近光跟随爆闪 / 动态刹车灯 / 急刹自动双闪 / AP 自动雨刮抑制）
     bool bodyStrobeActive=false,bodyStrobeLevel=false;
     if(lightingLowBeamFollowStrobe){
       if(s.hs2.armed){bodyStrobeActive=true;bodyStrobeLevel=hs2Level;}
@@ -553,10 +614,13 @@ static void lightingService(){
     }
     const bool bodyReleaseNow=(!bodyStrobeActive&&(s.extBody3e9Sent||s.horn3e9Sent));
     const bool bodyFlipped=(bodyStrobeActive&&(bodyStrobeLevel!=s.lastBodyStrobePullSent||!s.extBody3e9Sent));
-    if(s.body.valid&&lightingAgeOkPure(now,s.body.ms,3000u)&&(bodyFlipped||bodyReleaseNow||uint32_t(now-s.lastBodyAttempt)>=20u)&&
-       (beam||requested||s.dynSent||bodyStrobeActive||bodyReleaseNow)){
+    const bool hazardEdge=(emergHazardOn!=s.emergHazardSent);
+    if(s.body.valid&&lightingAgeOkPure(now,s.body.ms,3000u)&&(bodyFlipped||bodyReleaseNow||hazardEdge||uint32_t(now-s.lastBodyAttempt)>=20u)&&
+       (beam||requested||s.dynSent||bodyStrobeActive||bodyReleaseNow||emergHazardOn||s.emergHazardSent||apWiperOffNow)){
       sendBody=true;bodyOut.can_id=0x3e9u;bodyOut.can_dlc=8;memcpy(bodyOut.data,s.body.data,8);
       if(requested)lightingApplyDynamicBrakePure(bodyOut.data,true);
+      if(emergHazardOn||s.emergHazardSent)lightingApplyHazard3E9Pure(bodyOut.data,emergHazardOn);
+      if(lightingApWiperOffMode!=LIGHTING_AP_WIPER_OFF&&ap)lightingApplyApWiperOff3E9Pure(bodyOut.data);
       if(bodyStrobeActive){
         lightingApplyStrobeDecision3E9Pure(bodyOut.data,bodyStrobeLevel,lightingLowBeamFollowStrobe);
         extBodyNext=true;horn3e9Next=hornActiveNow;
@@ -693,6 +757,16 @@ static void lightingService(){
         }
       }
 
+      // AP 强力模式：若 0x273 UI_wiperRequest == AUTO(2)，跟帧覆写为 OFF(1)（不碰手动挡 3..6）
+      const bool apWiper273Need=(lightingApWiperOffMode==LIGHTING_AP_WIPER_DAS_AND_UI)&&ap&&lighting273IsWiperAutoPure(s.vcCtrl.data,s.vcCtrl.dlc);
+      if(apWiper273Need&&s.apWiper273FollowPending){
+        s.apWiper273FollowPending=false;
+        touchWiper273=true;
+        send273=true;
+      }else if(!apWiper273Need){
+        s.apWiper273FollowPending=false;
+      }
+
       if(send273){
         sendFog=true;
         fogOut.can_id=LIGHTING_ID_VEHICLE_CONTROL;fogOut.can_dlc=s.vcCtrl.dlc>=3u?s.vcCtrl.dlc:8u;
@@ -707,8 +781,30 @@ static void lightingService(){
             ?(uint8_t)(fogOut.data[LIGHTING_273_D0]|LIGHTING_273_FRONT_FOG_MASK)
             :(uint8_t)(fogOut.data[LIGHTING_273_D0]&~LIGHTING_273_FRONT_FOG_MASK);
         }
+        if(apWiper273Need){
+          lightingApplyWiperOff273Pure(fogOut.data);
+          touchWiper273=true;
+        }
         s.lastRearFogAttempt=now;
       }
+    }
+
+    // D) 0x2D3 UI_solarData 倒车临时关闭外后视镜防眩目（仅 R 挡 + 夜间 + 已收到实车 0x2D3 时跟帧）
+    const bool inReverseNow=gearMs!=0u&&lightingAgeOkPure(now,gearMs,1000u)&&gear==TESLA_GEAR_R;
+    const bool solarFresh=s.solarValid&&lightingAgeOkPure(now,s.solarMs,5000u);
+    const bool wantNoDim=lightingReverseNoDim&&inReverseNow&&solarFresh&&lightingSolarIsNightPure(s.solarData);
+    s.reverseNoDimActive=wantNoDim;
+    if(wantNoDim&&(s.solarFollowPending||uint32_t(now-s.lastSolarAttempt)>=200u)){
+      s.solarFollowPending=false;
+      sendSolar=true;
+      solarOut.bus=s.solarBus;
+      solarOut.can_id=LIGHTING_ID_SOLAR_DATA;
+      solarOut.can_dlc=8u;
+      memcpy(solarOut.data,s.solarData,8);
+      lightingApplySolarDaytimePure(solarOut.data);
+      s.lastSolarAttempt=now;
+    }else if(!wantNoDim){
+      s.solarFollowPending=false;
     }
   }
   portEXIT_CRITICAL(&lightingSettingsMux);
@@ -718,7 +814,18 @@ static void lightingService(){
     if(result==ESP_OK){
       lightingTxOk++;
       s.body.counter=bodyCounter;s.body.sent=true;s.body.sentMs=now;memcpy(s.body.last,bodyOut.data,8);
-      s.dynSent=requested;s.horn3e9Sent=horn3e9Next;s.extBody3e9Sent=extBodyNext;
+      s.dynSent=requested;s.emergHazardSent=emergHazardOn;s.horn3e9Sent=horn3e9Next;s.extBody3e9Sent=extBodyNext;
+      if(apWiperOffNow)s.apWiperTxCount++;
+    }else lightingTxFail++;
+    portEXIT_CRITICAL(&lightingSettingsMux);
+  }
+  if(sendSolar){
+    const esp_err_t result=p4CanSendFrame(&solarOut);
+    portENTER_CRITICAL(&lightingSettingsMux);
+    if(result==ESP_OK){
+      lightingTxOk++;
+      s.solarSent=true;s.solarSentMs=now?now:1u;memcpy(s.solarLast,solarOut.data,8);
+      s.reverseNoDimTxOk++;
     }else lightingTxFail++;
     portEXIT_CRITICAL(&lightingSettingsMux);
   }
@@ -755,6 +862,7 @@ static void lightingService(){
     if(result==ESP_OK){
       lightingTxOk++;
       s.vcCtrl.sent=true;s.vcCtrl.sentMs=now;memcpy(s.vcCtrl.last,fogOut.data,8);
+      if(touchWiper273)s.apWiperTxCount++;
       s.rearFogAsserted=wantRearFogOn;
       if(touchFrontFog){
         if(frontFogStrobeStep){
