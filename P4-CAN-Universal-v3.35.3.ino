@@ -90,6 +90,7 @@
 #include "vehicle_logic.h"
 #include "automatic_shift/gear_shift_runtime.h"
 #include "lighting/lighting_runtime.h"
+#include "mpp_speed_limit_runtime.h"
 #include "seat_memory.h"
 #include "preheat_runtime.h"
 #include "web_api.h"
@@ -97,6 +98,14 @@
 #include "can_usb_logger_task.h"
 
 void setup() {
+#ifdef ONBOARD_RGB_LED_PIN
+  rgbLedWrite(ONBOARD_RGB_LED_PIN, 0, 0, 0);
+  delay(2);
+  rgbLedWrite(ONBOARD_RGB_LED_PIN, 0, 0, 0);
+  delay(1);
+  pinMode(ONBOARD_RGB_LED_PIN, OUTPUT);
+  digitalWrite(ONBOARD_RGB_LED_PIN, LOW);
+#endif
   const uint32_t diagnosticBootId = esp_random();
   p4TwaiDiagInit(diagnosticBootId);
   canDiagInit(diagnosticBootId);
@@ -176,6 +185,7 @@ void setup() {
   featureCfgLoad();
   gearShiftConfigLoad();
   lightingSettingsLoad();
+  mppSpeedLimitLoad();
   seatMemoryLoad();
   nagCfgLoad();
   retiredLabSpeedSettingsCleanup();

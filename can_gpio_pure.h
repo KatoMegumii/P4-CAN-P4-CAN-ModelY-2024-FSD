@@ -13,6 +13,9 @@ static constexpr unsigned P4_CAN_GPIO_COUNT = 55;
 static constexpr uint8_t P4_CAN_GPIO_IN_USE[] = {
   HOSTED_C6_BOOT, HOSTED_D0, HOSTED_D1, HOSTED_D2, HOSTED_D3,
   HOSTED_CLK, HOSTED_CMD, 24, 25, HOSTED_RESET
+#ifdef ONBOARD_RGB_LED_PIN
+  , ONBOARD_RGB_LED_PIN
+#endif
 };
 #if defined(SOC_GPIO_PIN_COUNT) && defined(SOC_GPIO_VALID_OUTPUT_GPIO_MASK)
 static_assert(SOC_GPIO_PIN_COUNT == P4_CAN_GPIO_COUNT &&
@@ -22,7 +25,7 @@ static_assert(SOC_GPIO_PIN_COUNT == P4_CAN_GPIO_COUNT &&
 static constexpr size_t P4_CAN_GPIO_RECORD_SIZE = 16;
 
 static inline P4CanGpioMap p4CanGpioDefaultsPure() {
-  return {{20, 22, 26}, {21, 23, 27}};
+  return {{4, 6, 20}, {5, 3, 21}};
 }
 static inline bool p4CanGpioPinAllowedPure(unsigned pin) {
   if (pin >= P4_CAN_GPIO_COUNT) return false;

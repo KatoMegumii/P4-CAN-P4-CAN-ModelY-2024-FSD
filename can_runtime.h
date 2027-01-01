@@ -637,6 +637,7 @@ static void canTaskTwai(void* arg) {
       }
       if(!f.extd && !f.rtr) ffCapObserve(1u,(uint16_t)f.identifier,f.data_length_code,f.data);
       if(!f.extd && !f.rtr) lightingObserve(p4CanBusB(),(uint16_t)f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
+      if(!f.extd && !f.rtr) mppSpeedLimitObserve(p4CanBusB(),(uint16_t)f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr) feifanBatteryObserve(1,(uint16_t)f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) feifanBodyObserve(p4CanBusB(),(uint16_t)f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) feifanS3Observe(P4_CHASSIS, (uint16_t)f.identifier, f.data, f.data_length_code);

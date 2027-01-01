@@ -1,52 +1,110 @@
-# P4-CAN · 2024 Model Y HW4.0 FSD 专属固件
+# P4-CAN · 2024 Model Y HW4.0 FSD 专属开源固件
 
-基于 ESP32-P4 + C6/C5（三路 SN65HVD230 CAN 收发器）的 **2024 款 Tesla Model Y（老款车身 / 实体转向拨杆 / HW4.0 / 已购 FSD）** 专属精简定制固件。
+基于 **ESP32-P4**（三路 CAN 收发器）的 **2024 款 Tesla Model Y（老款车身 / 实体转向拨杆 / HW4.0 / 已购 FSD）** 专属精简与增强定制固件。  
+所有核心功能均已在实车（2024 Model Y HW4.0 + `WT9932P4C61-TINY` 三路 CAN 底板）上完成闭环测试与抓包验证。
 
-> 完整代码架构、CAN 总线仲裁矩阵、Web API 与二次开发规范请参阅 **[AI_DEV_GUIDE.md](AI_DEV_GUIDE.md)**。
+> **给开发者与 AI 编程助手（Cursor / Claude Code / Antigravity / Codex 等）**：  
+> 完整编译参数、**ESP32-C61 防变砖要点**、实车 CAN 协议备忘、总线仲裁矩阵与二次开发指南，请务必先阅读 **[AI_DEV_GUIDE.md](AI_DEV_GUIDE.md)**。
 
-## 定制定位
+---
 
-- **单车型锁定**：移除 Model Y L、Model Y Juniper、Model 3 Highland/Legacy、无拨杆及双线拓扑代码，开机直连三路 CAN（`BODY` / `CHASSIS` / `PARTY`，500 kbit/s），无车型向导。
-- **已购 FSD 精简**：彻底删除 EAP 破解、TLSSC 免重启/红绿灯注入、ULC/ALC 变道破解、NOA 自动转向灯、连续 AP、FSD 可视化强开及国家/地图伪装等高风险欺骗功能。
-- **保留核心功能**：
-  - **FSD 辅助驾驶**：防提醒（Nag Killer Mode H / TSL9）、车内摄像头监控屏蔽（DMS Disable）、视觉限速屏蔽、ISA 限速提醒抑制、AP 加速与回收、智能召唤状态与距离解锁、本次行程踏板响应。
-  - **车身与舒适扩展**：电池手动预热与热管理遥测、实体拨杆灯光引擎（远光/雾灯/转向辅助/爆闪）、副驾座椅记忆、SmartShift 自动换挡、底盘扩展（越野/漂移/狂暴/滚轮换挡）、服务模式、S3XY 蓝牙物理按键、首页车体/门盖/BMS 实时状态。
-  - **Wi-Fi 远程抓包与在线 Diff**：2 MB PSRAM 环形抓包（131,072 帧、最多 16 ID 过滤）、2048 槽实时 CAN ID 字节变化 Diff 表、`/api/debug/summary` 状态聚合及零依赖 PC CLI `tools/p4_wifi_probe.py`。
+## 一、项目定位与裁剪原则
 
-## 快速使用
+1. **单车型深度锁定**：仅面向 **2024 款老款车身 Model Y（HW4.0、实体转向拨杆）**，移除了 Model Y L、焕新 Y（Juniper）、Model 3 Highland/Legacy、无拨杆及双线拓扑代码；开机直连三路 CAN（`BODY` / `CHASSIS` / `PARTY`，500 kbit/s），无需首次开机向导。
+2. **已购 FSD 专属精简（零 EAP 破解）**：彻底移除了所有高风险 EAP 破解与欺骗逻辑（TLSSC 免重启/红绿灯注入、ULC/ALC 变道破解、NOA 自动转向灯、连续 AP、FSD 可视化强开、国家/地图区域伪装）及冗余的 R79 设置面板。
+3. **安全闸门唯一化**：所有 CAN 发送统一收口至 `p4CanSend*`，网页「实验 → 全部功能总开关（Master Kill）」可随时一键切断全部总线发送，转为纯只读监听模式。
 
-### 1. 离线预览界面
-直接在浏览器打开 [dashboard_demo.html](dashboard_demo.html) 即可预览前端面板效果。
+---
 
-### 2. 编译与前端构建
-- 前端源码位于 `dashboard_source.html`（修改后需重新生成头文件与预览页）：
-  ```powershell
-  python tools/build_dashboard.py   # -> index_html.h (gzip)
-  python tools/build_demo.py        # -> dashboard_demo.html
-  ```
-- ESP32-P4 编译 FQBN（Arduino-ESP32 `3.3.12` / `3.3.13`）：
-  ```text
-  esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=32M,PartitionScheme=app5M_fat24M_32MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio
-  ```
+## 二、核心功能一览
 
-### 3. Wi-Fi 远程调试与 CAN 抓包
-板子可通过自带 AP（`192.168.4.1`）或「设置 → Wi-Fi 中继」连入热点/局域网，直接在电脑运行：
+### 1. FSD / 辅助驾驶增强（「设置 → 辅助驾驶」）
+- **MPP 智能地图限速修改（实车验证生效）**：
+  - 实车抓包确认 2024 HW4.0 主用 **`CHASSIS 0x2F8` (`UI_mppSpeedLimit`)** 承载 MPP 地图限速（1 Hz、无计数/无校验），配合 **`CHASSIS 0x238`** 单帧跟发（保留原车国家码 `CN=156`）与 **`0x399` (`DAS_fusedSpeedLimit`)** 实时闭环监控。
+  - **4 段智能抬升（默认推荐，只抬高不压低，四档均可在网页自定义）**：
+    - 支路 / 小路档（原车 `≤ 50`）→ 默认 `60 km/h`（可选 `50 / 60 / 70`）
+    - 城区主干道档（`55 ~ 70`）→ 默认 `70 km/h`（可选 `60 / 70 / 80`）
+    - 快速路 / 高架档（`75 ~ 100`）→ 默认 `100 km/h`（可选 `80 / 90 / 100 / 110`）
+    - 高速档（`> 100`）→ 默认 `120 km/h`（可选 `110 / 120 / 130 / 140 / 无限速`）
+  - **高架 / 隧道防骤降**：识别封闭道路（`UI_controlledAccess`）与巡航车速（`≥ 65 km/h`），高架 80（拉到 100）突遇 60 隧道时可选「**维持高架档**」或「**温和回落到 90**」防止急刹；遇匝道 `≤ 50` 或减速 `< 55 km/h` 持续 3 秒自动退出。
+  - **防闪降滤波 & 地库保护**：`0 ms` 收帧即时跟发 + 100 ms 稳态压制 + **2.5 秒下调防抖**（过滤路过地库口/辅路瞬时闪 30 漂移）+ 慢速时低速区/内部路（Class 6）与学校区自动透传。
+  - 另支持 **「原车 + 增量（+10/+20/+30 km/h，带封顶）」** 与 **「固定限速」** 模式。
+- **屏蔽座舱摄像头监控（DMS Disable）**：AP/FSD 期间注入 `0x3FD MUX1 bit43=0`，增加 **150 ms 稳态补发**防止车机高频原车帧漏出画面，支持 `0–30 s` 延迟可调。
+- **防提醒（Nag Killer）**：支持 Mode H 拟人方向盘扭矩（`0x370`）与 TSL9 Hands-On 降级（`0x399 / 0x39B`）。
+- **屏蔽视觉限速**：AP 期间注入 `0x3FD MUX1 bit49=0`，推荐与 MPP 地图限速修改搭配使用。
+- **关闭 FSD 强制自动雨刮**：AP/FSD 期间抑制 `0x3E9` DAS 雨刮请求及 `0x273` 自动雨刮状态。
+- **ISA 限速提示音抑制**：抑制 `CHASSIS 0x399` 超速提示音。
+- **解锁召唤距离**：`0x309 → 0x3DB` 突破原厂召唤距离限制。
+- **AP 加速与回收 / 本次行程踏板响应**：按需切换 `0x334` 加速与能量回收配置。
+
+### 2. 行车安全、灯光与车身舒适扩展
+- **急刹自动双闪**：D 挡时速达到阈值（`40 / 50 / 60 km/h`）急刹自动点亮 `0x3E9` 双闪并保持 3.5 秒后自动熄灭。
+- **倒车外后视镜防眩目临时关闭**：夜间挂 R 挡自动跟帧覆写 `0x2D3` 光照状态，提升夜间倒车后视镜清晰度。
+- **实体拨杆灯光引擎**：AP 强制远光、远光爆闪、转向辅助前雾灯、喇叭闪远光、倒车后雾灯、动态刹车灯等。
+- **电池手动预热与热管理遥测**：主动触发电池加热（自动适配 `0x347 / 0x082`）+ 温度目标自动停机 + 热泵/水泵/八通阀/定子加热全链路实时看板。
+- **副驾座椅记忆**（`0x4F3` 四轴记忆、系安全带自动移动、物理开关优先让出）、**SmartShift 自动换挡**、**底盘扩展**（越野/漂移/狂暴/低速滚轮换挡）、**一键服务模式**、**S3XY 蓝牙物理按键**。
+- **首页实时车体与 BMS 看板**：车门/前后备箱/充电口、胎压、SOC、总压/电流/功率、单体压差与电池温度。
+
+### 3. Wi-Fi 远程 CAN 抓包与在线 Diff 调试工具
+- **2 MB PSRAM 环形抓包器**：支持 131,072 帧无丢包录制、最多 16 个 CAN ID 过滤、三路总线独立筛选与 CSV 整段导出（`/api/capture/export.csv`）。
+- **2048 槽实时 CAN ID 字节变化 Diff 表**：一键标记基线 → 实车操作 → 自动高亮所有变化的 CAN ID 与精确 bit 差异。
+- **零依赖 PC 调试 CLI**：`tools/p4_wifi_probe.py`，支持 `status` / `table` / `diff` / `capture` / `stream` / `dump-all`，平时关闭抓包零额外功耗。
+
+---
+
+## 三、硬件支持与默认接线
+
+本固件默认适配 **`WT9932P4C61-TINY`（ESP32-P4 v3.2 + ESP32-C61，16 MB Flash / 32 MB PSRAM）+ 3-CH CAN Carrier 底板**；也兼容其他 ESP32-P4 + C6/C5 三路 CAN 开发板（可在网页 **「设置 → CAN GPIO」** 中自由重映射引脚或自动扫描，若芯片/Flash 不同需对应调整编译 FQBN，详见 [AI_DEV_GUIDE.md](AI_DEV_GUIDE.md)）。
+
+### 默认接线表（`WT9932P4C61-TINY` + 3-CH CAN Carrier）
+
+| 逻辑总线 | TWAI 控制器 | 底板丝印 | 默认 TX | 默认 RX | Model Y X179 线束参考色标 |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **CAN 1 · BODY** | TWAI 0 | `C1 (1H/1L)` | GPIO4 | GPIO5 | 绿 / 绿白（Pin 14 / 13） |
+| **CAN 2 · CHASSIS** | TWAI 1 | `C3 (3H/3L)` | GPIO6 | GPIO3 | 棕 / 棕白（Pin 10 / 9） |
+| **CAN 3 · PARTY** | TWAI 2 | `C2 (2H/2L)` | GPIO20 | GPIO21 | 黄 / 黄白（Pin 3 / 2） |
+
+> 速率固定 `500 kbit/s`，3-CH CAN Carrier 上不焊 120 Ω 终端电阻（并联接车）。
+
+---
+
+## 四、快速上手
+
+### 1. 离线预览 Web 界面
+无需硬件，直接在浏览器打开仓库内的 [dashboard_demo.html](dashboard_demo.html) 即可体验全部页面与交互。
+
+### 2. 编译固件（Arduino CLI · `WT9932P4C61-TINY` 16 MB）
+> **重要**：ESP32-C61 协处理器在 Arduino-ESP32 `3.3.13` 下**必须**附带 `-Wl,--wrap=process_priv_communication` 链接参数，否则会无限重启！完整防变砖步骤与校验命令请看 [AI_DEV_GUIDE.md](AI_DEV_GUIDE.md#1-给-ai-与开发者的强制编译防变砖铁律)。
+
 ```powershell
-python tools/p4_wifi_probe.py --host 192.168.4.1 status
-python tools/p4_wifi_probe.py --host 192.168.4.1 diff --bus BODY
-python tools/p4_wifi_probe.py --host 192.168.4.1 capture --bus CHASSIS --ids 0x3FD,0x399 --duration 15 --out chassis.csv
-python tools/p4_wifi_probe.py --host 192.168.4.1 stream --bus CHASSIS --ids 0x3FD
-python tools/p4_wifi_probe.py --host 192.168.4.1 dump-all --out ./diag_dump
+# 1. 若修改过前端 dashboard_source.html，先重建内嵌头文件与预览页
+python tools/build_dashboard.py
+python tools/build_demo.py
+
+# 2. 编译 16 MB 双 3 MB OTA 分区固件（sketch 所在目录名须为 P4-CAN-Universal-v3.35.3）
+arduino-cli compile `
+  --fqbn "esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio" `
+  --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=process_priv_communication" `
+  --output-dir build_out `
+  "<path-to-P4-CAN-Universal-v3.35.3>"
 ```
 
-## 默认接线
+### 3. 连接与 Wi-Fi OTA 升级
+- **默认 Wi-Fi 热点**：`P4-CAN-xxxx`（后四位为 MAC 尾号），出厂默认密码 **`12345678`**（强烈建议首次连上后在 **「设置 → 无线网络」** 修改为自定义密码，密码存于 NVS，后续 OTA 不会丢失）。
+- **管理界面地址**：`http://192.168.4.1`（纯 AP 不分配默认网关/DNS，手机连接时可保持蜂窝网络上网）。
+- **Wi-Fi OTA**：驻车挂 **P 挡**状态下进入「设置 → 固件更新」，上传编译生成的 **`P4-CAN-Universal-v3.35.3.ino.bin`**（**切勿上传 `.merged.bin`，切勿在行车途中 OTA**）。
 
-| 总线 | 控制器 | 默认 TX | 默认 RX |
-| :--- | :--- | :--- | :--- |
-| CAN 1 `BODY` | TWAI 0 | GPIO4 | GPIO5 |
-| CAN 2 `CHASSIS` | TWAI 1 | GPIO26 | GPIO27 |
-| CAN 3 `PARTY` | TWAI 2 | GPIO2 | GPIO3 |
+### 4. PC 端 Wi-Fi 抓包与诊断
+```powershell
+python tools/p4_wifi_probe.py --host 192.168.4.1 status
+python tools/p4_wifi_probe.py --host 192.168.4.1 diff --bus CHASSIS
+python tools/p4_wifi_probe.py --host 192.168.4.1 capture --bus CHASSIS --ids 0x2F8,0x238,0x399,0x3FD --duration 20 --out road.csv
+python tools/p4_wifi_probe.py --host 192.168.4.1 stream --bus CHASSIS --ids 0x2F8,0x399
+```
 
-## 致谢与协议
+---
 
-本仓库基于 [P4can-universal-unlock](https://github.com/06066060606060/P4can-universal-unlock) 与 AMEN 定制版二次裁剪定制，遵循 **GNU GPL v3 or later**（见 [LICENSE](LICENSE)）。仅供个人学习与实车研究使用，风险自负。
+## 五、安全声明与开源协议
+
+- **安全警示**：任何对车载 CAN 总线的写入操作均存在潜在风险（包括但不限于辅助驾驶退出、故障告警、保修影响等）。请务必在安全环境中充分验证，使用 MPP 地图限速修改或各类辅助功能时始终保持对路况的注意力并随时准备接管，过施工/匝道/学校路段请谨慎驾驶。
+- **开源致谢**：本项目基于 [P4can-universal-unlock](https://github.com/06066060606060/P4can-universal-unlock) 及社区贡献者成果进行深度裁剪与实车二次开发，遵循 **GNU GPL v3 or later** 协议（详见 [LICENSE](LICENSE)）。仅供个人学习与技术研究使用，风险自负。

@@ -36,6 +36,19 @@ static void httpLightingStats(){
   const bool extLatched=lightingState.ext.latchedHighBeam;
   const bool extHoldStrobe=lightingState.ext.holdStrobeActive;
   const bool corneringActive=lightingState.cornering.active;
+  const uint8_t apWiperOffMode=lightingApWiperOffMode;
+  const bool apWiperActive=lightingState.apWiperActive;
+  const uint32_t apWiperTxCount=lightingState.apWiperTxCount;
+  const uint8_t emergHazardKph=lightingEmergHazardKph;
+  const bool emergHazardActive=lightingState.emergHazard.active;
+  const uint32_t emergHazardTriggers=lightingState.emergHazard.triggerCount;
+  const bool reverseNoDim=lightingReverseNoDim;
+  const bool reverseNoDimActive=lightingState.reverseNoDimActive;
+  const bool solarSeen=lightingState.solarValid&&lightingAgeOkPure(now,lightingState.solarMs,5000u);
+  const uint8_t solarBus=lightingState.solarBus;
+  const uint8_t solarSunUp=lightingSolarSunUpPure(lightingState.solarData);
+  const int8_t solarElevDeg=lightingSolarElevDegPure(lightingState.solarData);
+  const uint32_t reverseNoDimTxOk=lightingState.reverseNoDimTxOk;
   const uint32_t ok=lightingTxOk,fail=lightingTxFail;
   portEXIT_CRITICAL(&lightingSettingsMux);
   String json;JsonWriterArduino jw(json);jw.boolean("ok",true);jw.boolean("apForcedHighBeam",permission);
@@ -66,6 +79,11 @@ static void httpLightingStats(){
   jw.boolean("extLatched",extLatched);
   jw.boolean("extHoldStrobe",extHoldStrobe);
   jw.boolean("corneringActive",corneringActive);
+  jw.u32("apWiperOffMode",apWiperOffMode);jw.boolean("apWiperActive",apWiperActive);jw.u32("apWiperTxCount",apWiperTxCount);
+  jw.u32("emergHazardKph",emergHazardKph);jw.boolean("emergHazardActive",emergHazardActive);jw.u32("emergHazardTriggers",emergHazardTriggers);
+  jw.boolean("reverseNoDim",reverseNoDim);jw.boolean("reverseNoDimActive",reverseNoDimActive);
+  jw.boolean("solarSeen",solarSeen);jw.string("solarBus",solarSeen?(solarBus==P4_BODY?"BODY":"CHASSIS"):"NONE");
+  jw.u32("solarSunUp",solarSunUp);jw.i32("solarElevDeg",(int32_t)solarElevDeg);jw.u32("reverseNoDimTxOk",reverseNoDimTxOk);
   jw.u32("txOk",ok);jw.u32("txFail",fail);
   jw.finish();server.send(200,"application/json",json);
 }
@@ -84,6 +102,9 @@ static void httpLightingUpdate(){
   bool frontFogFollow=lightingFrontFogFollowStrobe;
   bool corneringFog=lightingCorneringFog;
   bool frontFogManual=lightingFrontFogManual;
+  uint8_t apWiperOffMode=lightingApWiperOffMode;
+  uint8_t emergHazardKph=lightingEmergHazardKph;
+  bool reverseNoDim=lightingReverseNoDim;
   portEXIT_CRITICAL(&lightingSettingsMux);
   const bool hasAp=server.hasArg("apForcedHighBeam");
   const bool hasBrake=server.hasArg("dynamicBrakeMode");
@@ -100,8 +121,12 @@ static void httpLightingUpdate(){
   const bool hasFrontFogFollow=server.hasArg("frontFogFollow");
   const bool hasCorneringFog=server.hasArg("corneringFog");
   const bool hasFrontFogManual=server.hasArg("frontFogManual");
+  const bool hasApWiper=server.hasArg("apWiperOffMode");
+  const bool hasEmergHazard=server.hasArg("emergHazardKph");
+  const bool hasReverseNoDim=server.hasArg("reverseNoDim");
   if(!hasAp&&!hasBrake&&!hasStrobeGesture&&!hasHsStep&&!hasStrobeActive&&!hasPilotMode&&!hasRevFog&&!hasHornFlash&&!hasBurst&&
-     !hasStalklessGesture&&!hasDoubleFlash&&!hasLowBeamFollow&&!hasFrontFogFollow&&!hasCorneringFog&&!hasFrontFogManual){
+     !hasStalklessGesture&&!hasDoubleFlash&&!hasLowBeamFollow&&!hasFrontFogFollow&&!hasCorneringFog&&!hasFrontFogManual&&
+     !hasApWiper&&!hasEmergHazard&&!hasReverseNoDim){
     server.send(400,"application/json","{\"error\":\"no-setting\"}");return;
   }
   if(hasAp&&!lightingHttpBool("apForcedHighBeam",permission)){server.send(400,"application/json","{\"error\":\"invalid-permission\"}");return;}
@@ -137,9 +162,20 @@ static void httpLightingUpdate(){
   if(hasFrontFogFollow&&!lightingHttpBool("frontFogFollow",frontFogFollow)){server.send(400,"application/json","{\"error\":\"invalid-front-fog-follow\"}");return;}
   if(hasCorneringFog&&!lightingHttpBool("corneringFog",corneringFog)){server.send(400,"application/json","{\"error\":\"invalid-cornering-fog\"}");return;}
   if(hasFrontFogManual&&!lightingHttpBool("frontFogManual",frontFogManual)){server.send(400,"application/json","{\"error\":\"invalid-front-fog-manual\"}");return;}
+  if(hasApWiper){
+    const String value=server.arg("apWiperOffMode");
+    if(value!="0"&&value!="1"&&value!="2"){server.send(400,"application/json","{\"error\":\"invalid-ap-wiper\"}");return;}
+    apWiperOffMode=(uint8_t)value.toInt();
+  }
+  if(hasEmergHazard){
+    const String value=server.arg("emergHazardKph");
+    if(value!="0"&&value!="40"&&value!="50"&&value!="60"){server.send(400,"application/json","{\"error\":\"invalid-emerg-hazard\"}");return;}
+    emergHazardKph=(uint8_t)value.toInt();
+  }
+  if(hasReverseNoDim&&!lightingHttpBool("reverseNoDim",reverseNoDim)){server.send(400,"application/json","{\"error\":\"invalid-reverse-no-dim\"}");return;}
   bool burstReq=false;
   if(hasBurst&&!lightingHttpBool("rearFogBurst",burstReq)){server.send(400,"application/json","{\"error\":\"invalid-rear-fog-burst\"}");return;}
-  if((hasAp&&permission&&!P4_LIGHTING_BODY_TX_SUPPORTED())||((hasStrobeGesture||hasHsStep||hasStrobeActive||hasPilotMode||hasRevFog||hasHornFlash||hasBurst||hasStalklessGesture||hasDoubleFlash||hasLowBeamFollow||hasFrontFogFollow||hasCorneringFog||hasFrontFogManual)&&!P4_LIGHTING_BODY_TX_SUPPORTED())){
+  if((hasAp&&permission&&!P4_LIGHTING_BODY_TX_SUPPORTED())||((hasStrobeGesture||hasHsStep||hasStrobeActive||hasPilotMode||hasRevFog||hasHornFlash||hasBurst||hasStalklessGesture||hasDoubleFlash||hasLowBeamFollow||hasFrontFogFollow||hasCorneringFog||hasFrontFogManual||hasApWiper||hasEmergHazard||hasReverseNoDim)&&!P4_LIGHTING_BODY_TX_SUPPORTED())){
     server.send(409,"application/json","{\"error\":\"body-tx-unsupported\"}");return;
   }
   if(hasAp||hasBrake||hasStrobeGesture||hasPilotMode||hasRevFog||hasHornFlash){
@@ -147,6 +183,9 @@ static void httpLightingUpdate(){
   }
   if(hasStalklessGesture||hasDoubleFlash||hasLowBeamFollow||hasFrontFogFollow||hasCorneringFog||hasFrontFogManual){
     if(!lightingExtSettingsSave(stalklessGesture,doubleFlashCount,lowBeamFollow,corneringFog,frontFogFollow,frontFogManual)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}
+  }
+  if(hasApWiper||hasEmergHazard||hasReverseNoDim){
+    if(!lightingExt2SettingsSave(apWiperOffMode,emergHazardKph,reverseNoDim)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}
   }
   if(hasHsStep&&!lightingHsStepSave(hsStepMs)){server.send(503,"application/json","{\"error\":\"save-failed-or-busy\"}");return;}
   if(hasStrobeActive&&!lightingSetStrobeActive(strobeActiveReq)){

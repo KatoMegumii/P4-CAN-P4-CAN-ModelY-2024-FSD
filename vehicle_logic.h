@@ -479,6 +479,7 @@ static void r79LabObserve3fdMux1(const uint8_t *data, uint8_t dlc) {
 }
 
 static void r79LabRecordTxResult(bool ok, const twai_message_t &out, uint8_t txKind) {
+  const bool dmsActiveNow = ok ? r79DmsControlActive() : false;
   portENTER_CRITICAL(&r79LabMux);
   if (ok) r79LabTxOk++; else r79LabTxFail++;
   if (txKind == R79LAB_TX_PERIODIC) {
@@ -486,7 +487,8 @@ static void r79LabRecordTxResult(bool ok, const twai_message_t &out, uint8_t txK
   }
   if (ok && out.data_length_code >= 8) {
     r79LabLastTxValid = true;
-    r79LabEffectiveCabinCamera = getBit(out.data, R79LAB_ENABLE_CABIN_CAMERA_BIT) ? 1 : 0;
+    r79LabLastTxMs = (uint32_t)millis();
+    r79LabEffectiveCabinCamera = dmsActiveNow ? 0 : (getBit(out.data, R79LAB_ENABLE_CABIN_CAMERA_BIT) ? 1 : 0);
   }
   portEXIT_CRITICAL(&r79LabMux);
 }
@@ -2829,7 +2831,29 @@ static void r79FixedTick() {
   }
   portEXIT_CRITICAL(&r79LabMux);
 
-  if (action != R79_FIXED_QUIET_FIRE_PURE) return;
+  if (action != R79_FIXED_QUIET_FIRE_PURE) {
+    // DMS steady keepalive during AP/FSD: MCU sends 3x 0x3FD MUX1(bit43=1) per second
+    // (+0/+170/+500 ms), so top up bit43=0 every 150 ms. Track last attempt timestamp
+    // separately so transient bus hiccups never tight-loop periodicTxFail.
+    static uint32_t r79DmsKeepaliveAttemptMs = 0u;
+    if (runtime.state == R79_TX_STATE_ACTIVE && r79DmsControlActive()) {
+      uint8_t dmsStock[8] = {};
+      bool doKeepalive = false;
+      portENTER_CRITICAL(&r79LabMux);
+      if (r79LabStockValid && !r79RetryPending &&
+          (uint32_t)(now - r79LabLastTxMs) >= 150u &&
+          (uint32_t)(now - r79DmsKeepaliveAttemptMs) >= 150u) {
+        memcpy(dmsStock, r79LabLastStockRaw, sizeof(dmsStock));
+        r79DmsKeepaliveAttemptMs = now;
+        doKeepalive = true;
+      }
+      portEXIT_CRITICAL(&r79LabMux);
+      if (doKeepalive) {
+        (void)r79LabTransmitOnce(dmsStock, now, R79LAB_TX_PERIODIC, nullptr, 0u);
+      }
+    }
+    return;
+  }
   if (!haveStock) return;
   (void)r79LabTransmitShadow(
       stock, R79LAB_TX_PERIODIC, hardDeadlineMs, expectedGeneration);

@@ -3347,6 +3347,116 @@ static void httpSummonRangeUnlockUpdate() {
   server.send(200, "application/json", summonRangeUnlockJson());
 }
 
+static void httpMppSpeedConfig() {
+  server.send(200, "application/json", mppSpeedLimitJson());
+}
+
+static void httpMppSpeedUpdate() {
+  portENTER_CRITICAL(&mppSpeedMux);
+  MppConfigPure cfg = mppCfg;
+  portEXIT_CRITICAL(&mppSpeedMux);
+
+  const bool hasAny = server.hasArg("mode") || server.hasArg("tier0Enum") ||
+                      server.hasArg("tier1Enum") || server.hasArg("tier2Enum") ||
+                      server.hasArg("tier3Enum") || server.hasArg("fixedEnum") ||
+                      server.hasArg("offsetKph") || server.hasArg("lowGuardKph") ||
+                      server.hasArg("tunnelGuardMode") || server.hasArg("minorRoadGuard") ||
+                      server.hasArg("onlyDuringAp") || server.hasArg("dualBus");
+  if (!hasAny) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"no-setting\"}");
+    return;
+  }
+  if (server.hasArg("mode")) {
+    const long v = server.arg("mode").toInt();
+    if (v < 0 || v > 3) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid mode\"}");
+      return;
+    }
+    cfg.mode = (uint8_t)v;
+  }
+  if (server.hasArg("tier0Enum")) {
+    const long v = server.arg("tier0Enum").toInt();
+    if (v < 9 || v > 17) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid tier0Enum\"}");
+      return;
+    }
+    cfg.tier0Enum = (uint8_t)v;
+  }
+  if (server.hasArg("tier1Enum")) {
+    const long v = server.arg("tier1Enum").toInt();
+    if (v < 11 || v > 21) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid tier1Enum\"}");
+      return;
+    }
+    cfg.tier1Enum = (uint8_t)v;
+  }
+  if (server.hasArg("tier2Enum")) {
+    const long v = server.arg("tier2Enum").toInt();
+    if (v < 15 || v > 25) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid tier2Enum\"}");
+      return;
+    }
+    cfg.tier2Enum = (uint8_t)v;
+  }
+  if (server.hasArg("tier3Enum")) {
+    const long v = server.arg("tier3Enum").toInt();
+    if (v < 21 || v > 30) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid tier3Enum\"}");
+      return;
+    }
+    cfg.tier3Enum = (uint8_t)v;
+  }
+  if (server.hasArg("fixedEnum")) {
+    const long v = server.arg("fixedEnum").toInt();
+    if (v < 13 || v > 30) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid fixedEnum\"}");
+      return;
+    }
+    cfg.fixedEnum = (uint8_t)v;
+  }
+  if (server.hasArg("offsetKph")) {
+    const long v = server.arg("offsetKph").toInt();
+    if (v != 10 && v != 20 && v != 30) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid offsetKph\"}");
+      return;
+    }
+    cfg.offsetKph = (uint8_t)v;
+  }
+  if (server.hasArg("lowGuardKph")) {
+    const long v = server.arg("lowGuardKph").toInt();
+    if (v != 0 && v != 20 && v != 25 && v != 30) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid lowGuardKph\"}");
+      return;
+    }
+    cfg.lowGuardKph = (uint8_t)v;
+  }
+  if (server.hasArg("tunnelGuardMode")) {
+    const long v = server.arg("tunnelGuardMode").toInt();
+    if (v < 0 || v > 2) {
+      server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid tunnelGuardMode\"}");
+      return;
+    }
+    cfg.tunnelGuardMode = (uint8_t)v;
+  }
+  if (server.hasArg("minorRoadGuard") && !httpBoolArg("minorRoadGuard", cfg.minorRoadGuard)) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid minorRoadGuard\"}");
+    return;
+  }
+  if (server.hasArg("onlyDuringAp") && !httpBoolArg("onlyDuringAp", cfg.onlyDuringAp)) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid onlyDuringAp\"}");
+    return;
+  }
+  if (server.hasArg("dualBus") && !httpBoolArg("dualBus", cfg.dualBus)) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid dualBus\"}");
+    return;
+  }
+  if (!mppSpeedLimitSave(cfg)) {
+    server.send(503, "application/json", "{\"ok\":false,\"error\":\"save failed\"}");
+    return;
+  }
+  server.send(200, "application/json", mppSpeedLimitJson());
+}
+
 static void httpFeatureStatus() {
   server.send(200, "application/json", v3FeaturePolicyJson());
 }
@@ -4088,6 +4198,8 @@ static void httpDebugSummary() {
   server.sendContent(getVisionControlStatsJson());
   server.sendContent(",\"isa\":");
   server.sendContent(isaSuppressionControlJson());
+  server.sendContent(",\"mpp\":");
+  server.sendContent(mppSpeedLimitJson());
   server.sendContent(",\"capture\":");
   server.sendContent(ffCapStatsJson());
   server.sendContent(",\"homeFast\":");
@@ -5973,6 +6085,8 @@ static void webTask(void *arg) {
               httpSummonRangeUnlockConfig);
     server.on("/api/summon-range-unlock/config", HTTP_POST,
               httpSummonRangeUnlockUpdate);
+    server.on("/api/mpp-speed/config", HTTP_GET, httpMppSpeedConfig);
+    server.on("/api/mpp-speed/config", HTTP_POST, httpMppSpeedUpdate);
     server.on("/api/summon/stats", HTTP_GET, httpSummonStats);
     server.on("/api/features/status", HTTP_GET, httpFeatureStatus);
     server.on("/api/features/lab", HTTP_POST, httpFeatureLab);
