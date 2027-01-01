@@ -83,7 +83,7 @@ arduino-cli compile `
 | **R79 策略** | HW4.0 默认固定策略（`bit47=1`、`bit18=STOCK`、Mode 1 立即回声、2 ms 等待、MUX2+150 ms 重注入）；前端已隐藏 R79 配置面板，底层 `0x3FD MUX1` 引擎保留支撑 DMS 与视觉限速 |
 
 ### 严禁踩踏的红线
-1. **不重新引入其他车型代码**：Model Y L、Model Y Juniper、Model 3 Highland/Legacy、双线拓扑、无拨杆 `0x3C2`、HW3 R79。
+1. **保持单车型主线精简（按需社区分支适配）**：默认主线聚焦 2024 老款 Model Y HW4.0 三路标准拓扑；若为焕新 Y (Juniper) / 焕新 3 (Highland) 等其他 HW4.0 车型做 BODY/拨杆/换挡适配，请基于内置 Wi-Fi 抓包/Diff 工具实测确认报文后再改动，勿盲目恢复历史冗余代码。
 2. **不重新引入任何 EAP 破解/欺骗功能**：TLSSC 免重启 (`0x331`) / 红绿灯 (`0x3FD MUX0`)、ULC/ALC 变道破解 (`0x3F8` / `0x293`)、NOA 自动转向灯 (`0x24A`)、连续 AP、FSD 可视化强开、国家/地图区域伪装 (`0x238` countryCode / `0x7FF`)。
 3. **所有 CAN TX 必须经由 `p4CanSend*`**：确保 `p4MasterKill`（总开关）始终是全部 CAN 发送的唯一硬闸门。
 4. **严禁向 `BODY` 总线注入 `0x238`**：实车测试表明向 BODY 总线注入 `0x238` 会引发 BODY `Bus-Off` 并触发三总线重置，MPP 仅允许发 `CHASSIS` 总线。
