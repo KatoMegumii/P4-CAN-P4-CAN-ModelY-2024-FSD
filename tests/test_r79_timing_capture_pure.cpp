@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstring>
 #include <cstdio>
-#include "../r79_timing_capture_pure.h"
+#include "../src/diag/r79_timing_capture_pure.h"
 
 using namespace p4_r79_timing;
 static const uint64_t durationUs = UINT64_C(600000000);

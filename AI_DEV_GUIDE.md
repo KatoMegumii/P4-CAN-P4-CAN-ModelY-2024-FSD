@@ -19,12 +19,13 @@
 
 ### 1.2 为什么必须链接 `p4_hosted_c61_compat.c` 与 `-Wl,--wrap`？
 Arduino-ESP32 `3.3.13` 预编译的 `libespressif__esp_hosted.a` 仅识别 `ESP32-C6`（chip ID `13`），当底板协处理器为 **`ESP32-C61`**（chip ID `20`）时，启动阶段的 `verify_host_config_for_slave()` 会直接触发断言崩溃循环重启。
-- 本仓库根目录的 **`p4_hosted_c61_compat.c`** 实现了 `__wrap_process_priv_communication`，在运行时把来自 C61 的 `chip_id=20` 透明映射为 `13` 后再调用 `__real_process_priv_communication`。
+- 本仓库 **`src/board/p4_hosted_c61_compat.c`** 实现了 `__wrap_process_priv_communication`（位于 `src/` 下会被 Arduino CLI 自动递归编译），在运行时把来自 C61 的 `chip_id=20` 透明映射为 `13` 后再调用 `__real_process_priv_communication`。
 - **编译命令必须携带链接器参数**：
   ```text
   --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=process_priv_communication"
   ```
-- **绝对不要删除 `p4_hosted_c61_compat.c`**，也绝对不要遗漏上述 `--build-property`！
+- **绝对不要删除 `src/board/p4_hosted_c61_compat.c`**，也绝对不要遗漏上述 `--build-property`！
+- 推荐直接运行仓库内的一键编译 + ELF 校验脚本：`pwsh -File tools/compile_wt9932p4c61.ps1`。
 
 ### 1.3 标准编译命令（Arduino CLI）
 主 `.ino` 文件名为 **`P4-CAN-Universal-v3.35.3.ino`**。Arduino CLI 要求所在目录名与主 `.ino` 同名，若本地克隆目录名不同（例如 `P4-CAN-ModelY-2024-FSD`），先建一个目录联接（Windows Junction / Linux symlink）：
@@ -45,12 +46,12 @@ arduino-cli compile `
 ```
 
 ### 1.4 OTA 刷机前 4 项强制门禁检查（每次必做！）
-1. **前端同步与语法检查**（只要改过 `dashboard_source.html`）：
+1. **前端同步与语法检查**（只要改过 `web/dashboard_source.html`）：
    ```powershell
-   python tools/build_dashboard.py   # -> index_html.h (gzip)
-   python tools/build_demo.py        # -> dashboard_demo.html
+   python tools/build_dashboard.py   # web/dashboard_source.html -> src/web/index_html.h (gzip)
+   python tools/build_demo.py        # web/dashboard_source.html -> web/dashboard_demo.html
    ```
-   并用 `node --check` 逐个校验 `dashboard_source.html` 内全部 `<script>` 块零语法错误。
+   并用 `node --check` 逐个校验 `web/dashboard_source.html` 内全部 `<script>` 块零语法错误。
 2. **ELF 符号校验（防 C61 崩溃铁律）**：
    ```powershell
    $nm = Get-ChildItem "$env:LOCALAPPDATA\Arduino15\packages\esp32\tools" -Recurse -Filter "riscv32-esp-elf-nm.exe" | Select-Object -First 1 -ExpandProperty FullName
@@ -118,47 +119,39 @@ arduino-cli compile `
 
 ## 4. 代码架构与文件职责总表
 
-### 4.1 入口、板级兼容与核心总线层
-| 文件 | 职责 |
+### 4.1 入口、板级兼容与核心总线层（根目录 + `src/board/` + `src/can/` + `src/core/`）
+| 路径 | 职责 |
 | :--- | :--- |
-| `P4-CAN-Universal-v3.35.3.ino` | `FW_VERSION`、全部头文件 include 顺序、`setup()` 初始化（熄灭 GPIO51 RGB、NVS、锁定 MY24 配置、加载各模块配置、初始化 CAN / BLE / Wi-Fi / WebServer / FreeRTOS 任务） |
-| `p4_hosted_c61_compat.c` | **ESP32-C61 兼容核心**：`__wrap_process_priv_communication` 拦截并把 C61 chip ID `20` 映射为 C6 `13` |
-| `pin_config.h` / `can_gpio_pure.h` / `can_gpio_runtime.h` | `WT9932P4C61-TINY` 引脚定义、保留引脚白名单（含 GPIO51）、三路 CAN 默认映射（`4/5`、`6/3`、`20/21`）、NVS 持久化与自动扫描 |
-| `vehicle_profile.h` | 锁定 `Model Y 2024 HW4.0`（`VEHICLE_MODEL_Y_LEGACY`、`BODY+CHASSIS+PARTY`、`STALK`） |
-| `p4_can.h` / `p4_can_mode_pure.h` | 3 路 TWAI 初始化、TX 统一出口 `p4CanSend*`、`p4MasterKill` 硬闸门、`p4CanBusA()=P4_BODY`、`p4CanBusB()=P4_CHASSIS`、`p4CanBusExtra()=P4_PARTY` |
-| `p4_twai_driver.c` / `p4_twai_hal_v1.c` / `p4_twai_priority.h` / `p4_twai_diag.c` | 定制 ESP32-P4 TWAI 驱动（R79 优先发送队列、0x3FD MUX1 即时发送、IDF 5.5 兼容） |
-| `p4can_core_state.h` / `p4can_forward.h` | 跨模块共享状态、互斥锁与前置声明 |
-| `can_core.h` / `can_runtime.h` | 三路 CAN RX 任务分发、`canSupervisorTask` 离线恢复守护、各模块 observe/service 入口 |
-| `runtime_gate_pure.h` / `das_status_pure.h` / `ap_display_hold_pure.h` / `tesla_can_fields_pure.h` | AP/NOA/FSD 状态机（`dasAutopilotState4`：3/4=Autosteer、5=NOA、6=FSD）、挡位/车速/校验和纯函数 |
+| `P4-CAN-Universal-v3.35.3.ino` / `build_opt.h` | Arduino 主入口（`FW_VERSION`、`setup()`、模块 include 顺序）与编译参数（`-fno-exceptions`） |
+| `src/board/p4_hosted_c61_compat.c` | **ESP32-C61 兼容核心**：`__wrap_process_priv_communication` 拦截并把 C61 chip ID `20` 映射为 C6 `13` |
+| `src/board/pin_config.h`、`can_gpio_*.h`、`p4_network.h`、`p4_uplink.h`、`p4_ble_*.h`、`serial_diag.h` | `WT9932P4C61-TINY` 引脚定义、保留引脚白名单（含 GPIO51）、三路 CAN 默认映射（`4/5`、`6/3`、`20/21`）、Wi-Fi AP/中继与 BLE 安全 |
+| `src/can/p4_can*.h`、`p4_twai_*`、`can_core.h`、`can_runtime.h`、`can_error_*`、`can_busoff_*`、`can_usb_logger*`、`tesla_can_fields_pure.h` | 3 路 TWAI 驱动与收发调度、`p4MasterKill` 硬闸门、`canSupervisorTask` 恢复守护、错误与 Bus-Off 取证 |
+| `src/core/vehicle_profile.h`、`p4can_core_state.h`、`p4can_forward.h`、`vehicle_logic.h`、`runtime_gate_pure.h`、`das_status_pure.h`、`ap_display_hold_pure.h`、`nvs_*`、`json_writer_*`、`text_format_*`、`fixed_point_pure.h` | 车型锁定（Model Y 2024 HW4.0）、主业务中枢（R79/DMS 150 ms 稳态补发、Vision、Summon、PedalMap、S3XY）、AP 状态机与通用基础工具 |
 
-### 4.2 FSD / 辅助驾驶核心模块
-| 文件 | 职责 |
+### 4.2 FSD / 辅助驾驶核心模块（`src/fsd/`）
+| 路径 | 职责 |
 | :--- | :--- |
-| `mpp_speed_limit_pure.h` / `mpp_speed_limit_runtime.h` | **MPP 智能地图限速修改**：CHASSIS `0x2F8`（0 ms 即时跟发 + 100 ms 稳态压制）+ `0x238`（严格单帧跟发）+ `0x399` 融合限速监控；4 段智能、高架/隧道防骤降、2.5 s 防闪降滤波、巡航低速误报屏蔽、增量模式、固定模式 |
-| `vehicle_logic.h` | **主业务中枢**：R79 (`0x3FD MUX1`) 实时改写与 DMS 150 ms 稳态补发、Vision Speed Control (`bit49=0`)、Summon 状态机与 `0x309→0x3DB` 距离解锁、PedalMap + AP Drive Profile (`0x334`)、S3XY `0x249` 直发 |
-| `r79_fixed_policy_pure.h` / `r79_dms_composition_pure.h` | HW4 R79 策略与 DMS (`bit43`) / Vision (`bit49`) 字节合成 |
-| `vision_speed_control_pure.h` / `isa_suppression_pure.h` | 视觉限速屏蔽（`0x3FD bit49=0`）与 ISA 限速提示音抑制（`0x399`） |
-| `mode_h_pure.h` / `mode_h_runtime.h` / `tsl9_*` | Nag Killer Mode H 方向盘扭矩引擎（`0x370`）与 TSL9 Hands-On 降级（`0x399/0x39B`） |
-| `summon_state_pure.h` / `summon_range_unlock_pure.h` | 智能召唤状态与无限距离解锁（`0x309 → 0x3DB`） |
-| `pedal_map_session_pure.h` / `stalk_tx_pure.h` | 踏板响应仲裁（`0x334`）与左拨杆校验和（`0x249`） |
+| `src/fsd/mpp_speed_limit_pure.h` / `mpp_speed_limit_runtime.h` | **MPP 智能地图限速修改**：CHASSIS `0x2F8`（0 ms 即时跟发 + 100 ms 稳态压制）+ `0x238`（严格单帧跟发）+ `0x399` 融合限速监控；4 段智能、高架/隧道防骤降、2.5 s 防闪降滤波、巡航低速误报屏蔽、增量模式、固定模式 |
+| `src/fsd/r79_fixed_policy_pure.h` / `r79_dms_composition_pure.h` | HW4 R79 策略与 DMS (`bit43`) / Vision (`bit49`) 字节合成 |
+| `src/fsd/vision_speed_control_pure.h` / `isa_suppression_pure.h` | 视觉限速屏蔽（`0x3FD bit49=0`）与 ISA 限速提示音抑制（`0x399`） |
+| `src/fsd/mode_h_pure.h` / `mode_h_runtime.h` / `tsl9_*` | Nag Killer Mode H 方向盘扭矩引擎（`0x370`）与 TSL9 Hands-On 降级（`0x399/0x39B`） |
+| `src/fsd/summon_state_pure.h` / `summon_range_unlock_pure.h` | 智能召唤状态与无限距离解锁（`0x309 → 0x3DB`） |
+| `src/fsd/pedal_map_session_pure.h` / `stalk_tx_pure.h` | 踏板响应仲裁（`0x334`）与左拨杆校验和（`0x249`） |
 
-### 4.3 车身、热管理、灯光、座椅、自动换挡与蓝牙按键
-| 文件 | 职责 |
+### 4.3 车身、热管理、灯光、座椅、自动换挡与蓝牙按键（`src/comfort/`、`src/lighting/`、`src/automatic_shift/`）
+| 路径 | 职责 |
 | :--- | :--- |
-| `lighting/lighting_runtime.h` / `lighting_reference_pure.h` / `lighting_web.h` | 灯光引擎（远光/雾灯/转向辅助/爆闪）+ 三项行车自动化：**AP/FSD 自动雨刮抑制**（`0x3E9`/`0x273`）、**急刹自动双闪**（`0x3E9`）、**倒车外后视镜防眩目临时关闭**（`0x2D3`） |
-| `preheat_pure.h` / `preheat_runtime.h` | 电池手动预热（`0x347 / 0x082`）与全链路热管理遥测 |
-| `seat_memory.h` / `seat_memory_pure.h` | 副驾座椅四轴记忆（`0x4F3`） |
-| `automatic_shift/gear_shift_*.h` | SmartShift 自动换挡（`0x229` / `0x678`） |
-| `feifan_battery.h` / `feifan_body_state.h` / `feifan_super3can.h` / `feifan_native.h` / `feifan_service.h` | 首页 BMS/车体遥测与底盘扩展（越野/漂移/狂暴/低速滚轮换挡） |
-| `service_settings.h` / `s3xy_ble.h` / `p4_ble_*.h` | 服务模式单次进入（`0x339`）与 S3XY 蓝牙物理按键 |
+| `src/lighting/lighting_*.h` | 灯光引擎（远光/雾灯/转向辅助/爆闪）+ 三项行车自动化：**AP/FSD 自动雨刮抑制**（`0x3E9`/`0x273`）、**急刹自动双闪**（`0x3E9`）、**倒车外后视镜防眩目临时关闭**（`0x2D3`） |
+| `src/automatic_shift/gear_shift_*.h` | SmartShift 自动换挡（`0x229` / `0x678`） |
+| `src/comfort/preheat_*.h` / `seat_memory*.h` / `service_settings.h` / `s3xy_*` / `tsl_*` / `feifan_*.h` | 电池手动预热（`0x347 / 0x082`）、副驾座椅记忆（`0x4F3`）、服务模式（`0x339`）、S3XY 蓝牙物理按键、首页 BMS/车体遥测与底盘扩展 |
 
-### 4.4 抓包、诊断、网络与 Web 面板
-| 文件 | 职责 |
+### 4.4 抓包、诊断、网络与 Web 面板（`src/diag/`、`src/web/`、`web/`、`tools/`）
+| 路径 | 职责 |
 | :--- | :--- |
-| `feifan_capture.h` / `tools/p4_wifi_probe.py` | 2 MB PSRAM 环形抓包（131,072 帧、16 ID 过滤、三路总线挂载）、2048 槽实时 CAN ID 字节变化 Diff 表、CSV 导出（`/api/capture/export.csv`）与零依赖 PC CLI |
-| `can_research_capture*.h` / `r79_timing_*.h` / `driver_monitor_capture*.h` / `can_error_*.h` / `can_busoff_persistence*.h` | 多段只读研究抓包、R79 时序取证、DMS 抓包与 CAN 错误/Bus-Off 持久化 |
-| `p4_network.h` / `p4_uplink.h` / `web_api.h` / `feifan_api.h` | SoftAP（默认密码 `12345678`，NVS `wifiap` 持久化自定义密码）+ STA 中继 + 全部 HTTP REST API & OTA `/update` |
-| `dashboard_source.html` / `index_html.h` / `dashboard_demo.html` / `tools/build_dashboard.py` / `tools/build_demo.py` | 前端单页双语源码、固件内嵌 gzip 数组与离线模拟器构建脚本 |
+| `src/diag/feifan_capture.h`、`can_research_capture*.h`、`r79_timing_*.h`、`driver_monitor_capture*.h` | 2 MB PSRAM 环形抓包（131,072 帧、16 ID 过滤）、2048 槽在线 Diff 表、CSV 导出（`/api/capture/export.csv`）、研究抓包与 R79/DMS 时序取证 |
+| `src/web/web_api.h`、`feifan_api.h`、`index_html.h`、`lab_fonts.h`、`dashboard_icon.h` | HTTP REST API、OTA `/update` 与固件内嵌前端资源 |
+| `web/dashboard_source.html`、`web/dashboard_demo.html`、`web/assets/`、`web/fonts/` | 前端单页双语源码、离线预览页与静态字体/图标资源 |
+| `tools/compile_wt9932p4c61.ps1`、`build_dashboard.py`、`build_demo.py`、`p4_wifi_probe.py` | 一键编译校验脚本、前端构建工具与零依赖 PC Wi-Fi 远程调试 CLI |
 
 ---
 

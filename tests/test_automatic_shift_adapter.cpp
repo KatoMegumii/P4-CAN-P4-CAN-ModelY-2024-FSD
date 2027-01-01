@@ -27,8 +27,8 @@ std::vector<uint8_t> blob;bool writeOk=true;
 struct Preferences{bool begin(const char*,bool){return true;}bool isKey(const char*){return !blob.empty();}size_t getBytesLength(const char*){return blob.size();}size_t getBytes(const char*,void *out,size_t n){n=std::min(n,blob.size());memcpy(out,blob.data(),n);return n;}size_t putBytes(const char*,const void *in,size_t n){if(!writeOk)return 0;blob.assign((const uint8_t*)in,(const uint8_t*)in+n);return n;}void end(){}};
 class String:public std::string{public:using std::string::string;using std::string::operator+=;String(const std::string&s):std::string(s){}String &operator+=(unsigned long n){append(std::to_string(n));return *this;}String &operator+=(long n){append(std::to_string(n));return *this;}void toUpperCase(){for(char &c:*this)c=::toupper((unsigned char)c);}};
 struct Server{std::map<std::string,String> args;int code=0;String body;bool hasArg(const char*k){return args.count(k);}String arg(const char*k){return args[k];}void sendHeader(const char*,const char*){}void send(int c,const char*,const String &b){code=c;body=b;}}server;
-#include "automatic_shift/gear_shift_runtime.h"
-#include "automatic_shift/gear_shift_web.h"
+#include "../src/automatic_shift/gear_shift_runtime.h"
+#include "../src/automatic_shift/gear_shift_web.h"
 using namespace gearhintv12live;
 struct AutoFixture {
   Observer o;

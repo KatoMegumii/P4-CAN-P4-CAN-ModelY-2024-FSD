@@ -71,22 +71,52 @@
 ## 四、快速上手
 
 ### 1. 离线预览 Web 界面
-无需硬件，直接在浏览器打开仓库内的 [dashboard_demo.html](dashboard_demo.html) 即可体验全部页面与交互。
+无需硬件，直接在浏览器打开仓库内的 [web/dashboard_demo.html](web/dashboard_demo.html) 即可体验全部页面与交互。
 
-### 2. 编译固件（Arduino CLI · `WT9932P4C61-TINY` 16 MB）
+### 2. 一键编译固件（`WT9932P4C61-TINY` 16 MB）
 > **重要**：ESP32-C61 协处理器在 Arduino-ESP32 `3.3.13` 下**必须**附带 `-Wl,--wrap=process_priv_communication` 链接参数，否则会无限重启！完整防变砖步骤与校验命令请看 [AI_DEV_GUIDE.md](AI_DEV_GUIDE.md#1-给-ai-与开发者的强制编译防变砖铁律)。
 
+仓库已提供一键编译并自动做 ELF 防变砖符号校验的 PowerShell 7 脚本：
 ```powershell
-# 1. 若修改过前端 dashboard_source.html，先重建内嵌头文件与预览页
-python tools/build_dashboard.py
-python tools/build_demo.py
+# 自动重建前端内嵌头文件 + 16 MB 编译 + 校验 __wrap_process_priv_communication 符号
+pwsh -File tools/compile_wt9932p4c61.ps1
+```
+如需手动分步执行：
+```powershell
+# 1. 若修改过前端 web/dashboard_source.html，先重建内嵌头文件与预览页
+python tools/build_dashboard.py   # -> src/web/index_html.h (gzip)
+python tools/build_demo.py        # -> web/dashboard_demo.html
 
-# 2. 编译 16 MB 双 3 MB OTA 分区固件（sketch 所在目录名须为 P4-CAN-Universal-v3.35.3）
+# 2. 编译 16 MB 双 3 MB OTA 分区固件（sketch 目录名须为 P4-CAN-Universal-v3.35.3）
 arduino-cli compile `
   --fqbn "esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB,PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio" `
   --build-property "compiler.c.elf.extra_flags=-Wl,--wrap=process_priv_communication" `
   --output-dir build_out `
   "<path-to-P4-CAN-Universal-v3.35.3>"
+```
+
+## 目录结构
+
+```text
+├── P4-CAN-Universal-v3.35.3.ino  # Arduino 主入口
+├── build_opt.h                   # 编译器参数 (-fno-exceptions)
+├── README.md / AI_DEV_GUIDE.md   # 使用说明与 AI 协作编译开发指南
+├── src/                          # 全部固件源码（按功能域分层，Arduino CLI 自动递归编译）
+│   ├── board/                    # 板级引脚、ESP32-C61 兼容补丁、Wi-Fi/BLE/GPIO
+│   ├── can/                      # 三路 TWAI 驱动、核心总线调度、错误与 Bus-Off 记录
+│   ├── core/                     # 车型锁定、核心状态与主业务逻辑
+│   ├── fsd/                      # MPP 0x2F8 限速、R79/DMS、视觉限速、Nag、召唤、踏板
+│   ├── comfort/                  # 电池预热、座椅记忆、S3XY 蓝牙按键、遥测与底盘扩展
+│   ├── lighting/                 # 灯光引擎、FSD 自动雨刮抑制、急刹双闪、倒车防眩目
+│   ├── automatic_shift/          # SmartShift 自动换挡
+│   ├── diag/                     # 2 MB PSRAM Wi-Fi 抓包、在线 Diff 表与时序抓包
+│   ├── web/                      # HTTP REST API 与内嵌网页数组 (index_html.h)
+│   └── p4_tinycrypt/             # BLE 加密库
+├── web/                          # 前端源码 (dashboard_source.html)、离线预览与字体图标
+├── tools/                        # 一键编译脚本、前端构建工具与 Wi-Fi 远程调试 CLI
+├── meta/                         # 上游基线与来源校验元数据
+├── third_party/ / vendor/        # 第三方头文件与上游参考快照
+└── tests/                        # 主机端单元测试
 ```
 
 ### 3. 连接与 Wi-Fi OTA 升级

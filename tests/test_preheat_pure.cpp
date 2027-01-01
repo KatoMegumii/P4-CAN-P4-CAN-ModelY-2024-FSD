@@ -3,7 +3,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "../preheat_pure.h"
+#include "../src/comfort/preheat_pure.h"
 
 // The RX fixtures below (0x082 source, 0x332, 0x252, 0x241, 0x212, 0x2E1, 0x312,
 // 0x3A1, 0x201, 0x321 and the stator pair) are copied verbatim from the captures

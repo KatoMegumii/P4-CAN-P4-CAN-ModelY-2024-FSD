@@ -27,7 +27,7 @@ bool r79ApDasFreshLocked(uint32_t){return apKnown;}
 bool dasStateApActivePure(bool valid,uint8_t state){return valid&&state>=3&&state<=6;}
 
 uint32_t canTxEpochSnapshot(){return canTxBarrierState.epoch;}
-#include "service_settings.h"
+#include "../src/comfort/service_settings.h"
 int main(){
  assert(serviceSettingsEnter()==0&&sent==1&&lastBus==0&&lastId==0x339&&lastDlc==8);
  for(int i=0;i<8;i++)assert(last[i]==(i==5?0x80:0));

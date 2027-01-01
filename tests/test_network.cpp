@@ -31,7 +31,7 @@ struct FakeWiFi {
   calls.push_back("ap");return apOk;
  }
 } WiFi;
-#include "p4_network.h"
+#include "../src/board/p4_network.h"
 static void reset(){
  calls.clear();pinsOk=modeOk=addressOk=apOk=true;
  p4NetworkPinsReady=p4NetworkWifiStarted=p4NetworkApStarted=false;

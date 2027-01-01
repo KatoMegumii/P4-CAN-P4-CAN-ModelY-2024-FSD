@@ -1,5 +1,7 @@
 # 构建产物
 build/
+build_out/
+build_cache/
 build-merged/
 *.bin
 *.elf

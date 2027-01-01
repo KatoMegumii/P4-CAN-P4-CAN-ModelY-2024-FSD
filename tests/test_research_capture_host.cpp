@@ -36,14 +36,14 @@ static void* checkedMemcpy(void*d,const void*s,size_t n){if(held)lockBytes+=n;re
 struct RoadContext238Pure {bool valid;uint8_t roadClass;bool gpsRoadMatch,navRouteActive,controlledAccess,nextBranchLeftOffRamp,nextBranchRightOffRamp;};
 static RoadContext238Pure decodeRoadContext238Pure(const uint8_t*,uint8_t){return {};}
 static uint8_t readDASState4(const uint8_t*){return 0;}
-#include "../can_research_capture_pure.h"
+#include "../src/diag/can_research_capture_pure.h"
 #define memcpy checkedMemcpy
 #define memset checkedMemset
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 // Preserve the public declaration supplied by p4can_forward.h in the firmware TU.
 static void researchCaptureReset();
-#include "../can_research_capture.h"
+#include "../src/diag/can_research_capture.h"
 #pragma GCC diagnostic pop
 #undef memcpy
 #undef memset

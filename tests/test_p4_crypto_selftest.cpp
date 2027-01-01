@@ -24,7 +24,7 @@ extern "C" int ble_sm_alg_gen_dhkey(const uint8_t *x, const uint8_t *y,
   return fakeRc;
 }
 #if __has_include("../p4_ble_crypto.h")
-#include "../p4_ble_crypto.h"
+#include "../src/board/p4_ble_crypto.h"
 #else
 // Baseline behavior: no known-answer gate before pairing.
 static bool p4BleCryptoSelfTest() { return true; }

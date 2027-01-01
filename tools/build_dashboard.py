@@ -3,8 +3,8 @@ from pathlib import Path
 import gzip
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = ROOT / 'dashboard_source.html'
-HEADER = ROOT / 'index_html.h'
+SOURCE = ROOT / 'web' / 'dashboard_source.html'
+HEADER = ROOT / 'src' / 'web' / 'index_html.h'
 
 
 def main():

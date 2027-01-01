@@ -2,8 +2,8 @@
 const fs=require('fs'),path=require('path'),zlib=require('zlib'),assert=require('assert');
 const {chromium}=require('playwright');
 const root=path.resolve(__dirname,'..'),output=path.resolve(process.argv[2]||'/private/tmp/p4-dashboard-ui');fs.mkdirSync(output,{recursive:true});
-const source=fs.readFileSync(path.join(root,'dashboard_source.html'),'utf8');
-const embedded=zlib.gunzipSync(Buffer.from([...fs.readFileSync(path.join(root,'index_html.h'),'utf8').matchAll(/0x([0-9A-F]{2})/g)].map(x=>parseInt(x[1],16)))).toString();assert.equal(source,embedded);
+const source=fs.readFileSync(path.join(root,'web','dashboard_source.html'),'utf8');
+const embedded=zlib.gunzipSync(Buffer.from([...fs.readFileSync(path.join(root,'src','web','index_html.h'),'utf8').matchAll(/0x([0-9A-F]{2})/g)].map(x=>parseInt(x[1],16)))).toString();assert.equal(source,embedded);
 const profile={ok:true,setupMode:false,nvsError:false,profile:1,topology:1,turn:1,canA:'PARTY',canB:'VH',canBusCount:3,nagSupported:true,nagTorqueSupported:true,nagTsl9Supported:true,advancedEapSupported:true,euUnlockSupported:true,pedalMapSupported:true,preheatSupported:true};
 const features={preheat:true,preheatSupported:true,lab:true,s3xy:true,doorCancel:false,pedalMapSupported:true,apDriveProfileSupported:true,apDriveProfile:false,apDriveProfileRegenRaw:10};
 const nag={enabled:false,mode:7,method:0,torque:[],hoRatePct:50,burstMs:100,pauseMs:100,targetId:784,apStateId:921,steeringId:880};

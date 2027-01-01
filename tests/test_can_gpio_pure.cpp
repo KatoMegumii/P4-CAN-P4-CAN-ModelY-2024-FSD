@@ -2,7 +2,7 @@
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
-#include "can_gpio_pure.h"
+#include "../src/board/can_gpio_pure.h"
 
 int main() {
   const P4CanGpioMap defaults = p4CanGpioDefaultsPure();

@@ -12,7 +12,7 @@ static constexpr uint8_t P4_BODY = 0;
 static constexpr uint8_t P4_CHASSIS = 1;
 static constexpr uint8_t P4_PARTY = 2;
 
-#include "../lighting/lighting_reference_pure.h"
+#include "../src/lighting/lighting_reference_pure.h"
 
 int main() {
   // 1. Stalkless gesture FSM: 1.5s latch, two-step 0.5s hold strobe, double-press fixed burst

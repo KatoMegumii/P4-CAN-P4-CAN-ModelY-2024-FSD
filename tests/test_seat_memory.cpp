@@ -1,6 +1,6 @@
 #include <cassert>
 #include <cstdint>
-#include "seat_memory_pure.h"
+#include "../src/comfort/seat_memory_pure.h"
 
 int main() {
   // 1. 测试 0x4E3 解码与无效值拦截

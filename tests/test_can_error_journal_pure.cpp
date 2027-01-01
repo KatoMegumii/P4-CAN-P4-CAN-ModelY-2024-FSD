@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstdio>
 #if __has_include("../can_error_journal_pure.h")
-#include "../can_error_journal_pure.h"
+#include "../src/can/can_error_journal_pure.h"
 #define CAN_DIAG_PRESENT 1
 #else
 namespace CanDiag {

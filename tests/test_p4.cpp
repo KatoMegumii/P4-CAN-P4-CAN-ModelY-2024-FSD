@@ -10,7 +10,7 @@ uint32_t millis(){return fakeTime;}
 void delay(uint32_t ms){fakeTime+=ms;}
 void pinMode(int,int){}
 static bool activeProfileIsYl(){return profile==1;}
-#include "vehicle_profile.h"
+#include "../src/core/vehicle_profile.h"
 struct TraceToken { unsigned id; };
 struct TraceEvent { int kind; uint8_t bus; twai_message_t frame; TickType_t wait; esp_err_t result; bool driverCalled; };
 static std::vector<TraceEvent> traceEvents;
@@ -39,9 +39,9 @@ static uint8_t diagBus=255; static bool diagDriverCalled=false; static esp_err_t
 #define P4_CAN_DIAG_EPOCH(bus) do { ++diagEpochCalls; diagBus=(bus); } while(0)
 static bool rxCaptureConfigured[3]={},rxCaptureEnabled[3]={};
 #define P4_CAN_DIAG_RX_CONFIG(bus, enabled) do { rxCaptureConfigured[bus]=true;rxCaptureEnabled[bus]=(enabled); } while(0)
-#include "p4_can.h"
-#include "can_usb_logger_pure.h"
-#include "driver_monitor_capture_pure.h"
+#include "../src/can/p4_can.h"
+#include "../src/can/can_usb_logger_pure.h"
+#include "../src/diag/driver_monitor_capture_pure.h"
 
 static FakeController hw[3];
 static twai_general_config_t configs[3];

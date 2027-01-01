@@ -38,13 +38,13 @@ struct FeifanBodySnapshot{
   int16_t steeringDeciDeg=0;
 };
 static FeifanBodySnapshot feifanBodySnapshot(){return FeifanBodySnapshot{};}
-#include "runtime_gate_pure.h"
-#include "lighting/lighting_runtime.h"
+#include "../src/core/runtime_gate_pure.h"
+#include "../src/lighting/lighting_runtime.h"
 struct String:std::string{using std::string::string;String(std::string s):std::string(s){}int toInt()const{return std::stoi(*this);}};
 struct{std::map<std::string,String> args;int status=0;bool hasArg(const char*k){return args.count(k);}String arg(const char*k){return args[k];}void send(int code,const char*,const String&){status=code;}}server;
 struct JsonWriterArduino{JsonWriterArduino(String&){}void boolean(const char*,bool){}void u32(const char*,uint32_t){}void finish(){}};
 bool httpBoolArg(const char*k,bool &out){auto v=server.arg(k);if(v!="0"&&v!="1")return false;out=v=="1";return true;}
-#include "lighting/lighting_web.h"
+#include "../src/lighting/lighting_web.h"
 void fresh(){lastDASStatusMillis=gear118Ms=nagCtx.lastVehicleSpeedMs=now;}
 void stalk(uint8_t push,uint8_t turn=0,uint8_t bus=0){uint8_t d[4]={0,0xc7,0xb0,0x31};d[1]|=push<<4;d[2]|=turn;d[0]=leftStalkChecksumPure(d,7);lightingObserve(bus,0x249,4,d,3,now);}
 void dark(){uint8_t d[8]={};lightingObserve(0,0x3f5,8,d,3,now);}

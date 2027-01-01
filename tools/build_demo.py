@@ -3,8 +3,8 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SRC = ROOT / "dashboard_source.html"
-OUT = ROOT / "dashboard_demo.html"
+SRC = ROOT / "web" / "dashboard_source.html"
+OUT = ROOT / "web" / "dashboard_demo.html"
 
 DEMO_STYLE = """<style id="demo-controls-style">#t2PreviewControls{position:fixed;z-index:70;top:70px;left:calc(50% + 274px);width:230px;padding:18px;border:1px solid #d8d8d6;border-radius:22px;background:#f8f8f6;color:#222226;box-shadow:0 14px 32px rgba(0,0,0,.09);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
 #t2PreviewControls *{box-sizing:border-box}
